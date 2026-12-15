@@ -152,7 +152,10 @@ public sealed record BulkFileVerification
     /// <summary>問題の総数。</summary>
     public required long ProblemCount { get; init; }
 
-    /// <summary>問題がなければ true。</summary>
+    /// <summary>署名の確認結果（中の CSV・XML ごと）。署名を確かめなかった場合は空。</summary>
+    public IReadOnlyList<SignatureCheck> Signatures { get; init; } = [];
+
+    /// <summary>問題がなければ true。署名がないだけ（<see cref="SignatureStatus.Missing"/>）は問題にしない。</summary>
     public bool IsValid => ProblemCount == 0;
 }
 
@@ -167,10 +170,12 @@ public static class BulkFileVerifier
     /// <item>一連番号が 1 から抜けなく続いているか（分割をまたいで通し番号）</item>
     /// <item>差分ファイル: 全行の更新年月日がファイル名の日付と同じか</item>
     /// <item>全件ファイル: 更新年月日がファイル名の日付より後の行がないか</item>
+    /// <item><paramref name="verifySignature"/> が true なら、署名（.asc）が国税庁の鍵による正しい署名か（<see cref="BulkFileSignature"/>）</item>
     /// </list>
     /// </summary>
     public static async Task<BulkFileVerification> VerifyAsync(
-        IEnumerable<BulkFileName> parts, CorporationFileOptions? options = null, CancellationToken cancellationToken = default)
+        IEnumerable<BulkFileName> parts, CorporationFileOptions? options = null, bool verifySignature = true,
+        CancellationToken cancellationToken = default)
     {
         var files = parts.OrderBy(p => p.Part ?? 0).ToList();
         if (files.Count == 0)
@@ -208,6 +213,23 @@ public static class BulkFileVerifier
         if (count == 0 && first.Kind == BulkFileKind.All)
             Report($"{Path.GetFileName(first.Path)}: 行がありません。");
 
-        return new BulkFileVerification { Files = files, RowCount = count, Problems = problems, ProblemCount = problemCount };
+        var signatures = new List<SignatureCheck>();
+        if (verifySignature)
+        {
+            foreach (var file in files)
+            {
+                foreach (var check in await BulkFileSignature.VerifyFileAsync(file.Path, cancellationToken).ConfigureAwait(false))
+                {
+                    signatures.Add(check);
+                    if (check.Status == SignatureStatus.Invalid)
+                        Report($"{check.Name}: 署名が正しくありません（{check.Reason}）。");
+                }
+            }
+        }
+
+        return new BulkFileVerification
+        {
+            Files = files, RowCount = count, Problems = problems, ProblemCount = problemCount, Signatures = signatures,
+        };
     }
 }
