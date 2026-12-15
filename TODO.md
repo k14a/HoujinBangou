@@ -21,8 +21,12 @@
 
 - [x] 雛形（pyproject・CI・.gitignore・README）を作る（2026-12-15）
 - [x] 土台を移す: `Corporation`、コード表と `get_category`、法人番号のチェックデジット（2026-12-15）
-- [ ] XML の解析（Web-API 応答。`CorporationXmlParser` 相当）
-- [ ] 一括ファイルの読み込み（zip / CSV / XML、CSV の文字コード自動判定。`CorporationFile` 相当）
+- [x] XML の解析（Web-API 応答。`CorporationXmlParser` 相当）を `xml_parser.parse_response` として移す（2026-12-15）
+  - DTD・外部実体は `defusedxml` で拒否する（C# 版の `DtdProcessing.Prohibit` に合わせて `forbid_dtd=True`）
+- [x] 一括ファイルの読み込み（`CorporationFile` 相当）を `bulk_file.read_file` / `read_csv` / `read_xml` として移す（2026-12-15）
+  - CSV は標準の `csv`、XML は `iterparse` で 1 件ずつ読み、読み終えた要素は捨てる。文字コード判定は C# 版と同じ（先頭 64KB が UTF-8 として正しいか）
+  - C# 版のテストをすべて移した（57 件）。`tests/data` の 4 ファイルを両方で読み、C# 版 `houjin file` の JSON と `to_dict()` の結果が一致することを確認した
+  - 27 万行（74 MB）の CSV を読み切るのに約 3.3 秒（C# 版は書き出し込みで約 1.6 秒）
 - [ ] Web-API クライアント（`/num`・`/diff`・`/name`、分割応答の全件取得、エラー処理。`HoujinBangouClient` 相当）
 - [ ] CLI（`num`・`diff`・`name`・`convert`・`file`、JSON / CSV 出力。オプション名と出力は C# 版とそろえる）
 - [ ] C# 版と出力が一致するかを CI で比べる（同じ `tests/data` を両方の `houjin` に通して差分を取る）

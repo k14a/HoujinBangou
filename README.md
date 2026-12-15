@@ -5,7 +5,7 @@ Python client library and CLI for the Japan National Tax Agency Corporate Number
 
 > **非公式**のライブラリです。国税庁とは関係ありません。
 
-C# 版 [HoujinBangou](https://github.com/k14a/HoujinBangou) の Python 移植です。**移植中**で、いまは土台（データ型・コード表・法人番号のチェックデジット）だけがあります。
+C# 版 [HoujinBangou](https://github.com/k14a/HoujinBangou) の Python 移植です。**移植中**で、いまは土台（データ型・コード表・法人番号のチェックデジット）と、応答 XML・一括ファイルの読み込みがあります。
 進み具合は [TODO.md](TODO.md) を見てください。
 
 対象: Python 3.10 以降
@@ -18,6 +18,32 @@ from houjin_bangou import is_valid, get_category, KIND
 is_valid("7000012050002")  # True（チェックデジットの検証）
 KIND["301"]  # "株式会社"
 get_category("301")  # CorporationCategory.REGISTERED_CORPORATION（検索条件の 03）
+```
+
+### 一括ファイル（全件・差分データ）を読む
+
+法人番号公表サイトからダウンロードできる都道府県ごとの zip を、アプリケーションID なしで読めます。
+zip のまま、または展開した CSV / XML を指定します。CSV は **Unicode 版**を使ってください（Shift_JIS 版は JIS 第一・第二水準にない文字が置き換えられています）。
+
+```python
+from houjin_bangou import CorporationCategory, get_category, read_file
+
+for c in read_file("11_saitama_all_20261130.zip"):
+    if get_category(c.kind) is CorporationCategory.REGISTERED_CORPORATION and c.close_date is None:
+        print(c.corporate_number, c.name)
+```
+
+1 件ずつ読むので、全件ファイル（数百 MB）でもメモリに全部は載せません。CSV の文字コードは自動判定します（`csv_encoding="utf8"` / `"sjis"` で指定も可）。
+
+### 保存した Web-API の応答 XML を読む
+
+```python
+from houjin_bangou import parse_response
+
+r = parse_response(open("response.xml", "rb"))
+r.count, r.divide_number, r.divide_size, r.has_next_division
+for c in r.corporations:
+    print(c.name)
 ```
 
 ## アプリケーションID
