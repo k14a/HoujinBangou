@@ -24,7 +24,7 @@ HoujinBangou はデータベースに依存しません。使う DB は人によ
 SQL は [docs/sql](sql/) にあります。
 
 | ファイル | 内容 |
-|---|---|
+| --- | --- |
 | `postgresql_create.sql` | テーブルを作る（`corporations`: 法人ごとの現在の状態、`corporation_diff_rows`: 差分の全行を貯める（任意）） |
 | `postgresql_load_all.sql` | 全件ファイルで `corporations` を作り直す |
 | `postgresql_apply_diff.sql` | 差分ファイルを `corporations` に反映する（法人番号ごとに置き換え） |
