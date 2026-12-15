@@ -17,7 +17,7 @@ internal static class CliApp
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -33,6 +33,8 @@ internal static class CliApp
           houjin file <一括ファイル>... [--address <コード>] [--kind <01..04,...>] [--name <文字列>]
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
+          houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify]
+                                              (全件ファイル以降の差分ファイルがそろっているかを調べる。ID不要)
 
         共通オプション:
           -f, --format json|csv   出力形式（既定: json）
@@ -51,6 +53,14 @@ internal static class CliApp
               --latest-only は過去情報（latest=0）の行を除きます。差分ファイルには、訂正があった法人の履歴が
               まとめて入るため、法人ごとに最新の 1 行だけが欲しいときに使います。
               CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
+
+        check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
+              差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
+              ダウンロードできます。フォルダを指定すると中のファイルをすべて調べます。
+              --all-date は全件ファイルを手元に置いていない場合に、反映済みの全件の日付を指定します。
+              --today は今日の日付（既定: 日本時間の今日）。提供期間の判定と --until の既定値に使います。
+              --verify を付けると中身も読み、一連番号の抜けと更新年月日がファイル名の日付と合うかを調べます。
+              差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
         アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
 
@@ -86,6 +96,9 @@ internal static class CliApp
                 await stdout.WriteLineAsync(Usage);
                 return ExitOk;
             }
+
+            if (command == "check")
+                return await BulkFileCheck.RunAsync(parsed, stdout, stderr, cancellationToken);
 
             var format = ParseFormat(parsed.Get("-f", "--format"));
             var outputPath = parsed.Get("-o", "--output");
@@ -392,7 +405,7 @@ internal static class CliApp
         return v;
     }
 
-    private static DateOnly? ParseDate(string? s, string name)
+    internal static DateOnly? ParseDate(string? s, string name)
     {
         if (s is null) return null;
         return DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
