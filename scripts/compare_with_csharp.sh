@@ -28,7 +28,7 @@ check() {
 for f in "$DATA"/num_two.xml "$DATA"/empty.xml "$DATA"/diff_page1.xml; do
   check convert "$f"; check convert "$f" -f csv
 done
-for f in "$DATA"/bulk/* "$@"; do
+for f in "$DATA"/bulk/*.csv "$DATA"/bulk/*.xml "$DATA"/bulk/signed/*.zip "$@"; do
   check file "$f"; check file "$f" -f csv
 done
 csv="$DATA/bulk/saitama_all_utf8_head.csv"
