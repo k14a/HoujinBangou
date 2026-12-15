@@ -14,6 +14,7 @@ from os import PathLike
 from types import MappingProxyType
 
 from houjin_bangou.bulk_file import CsvEncoding, read_file
+from houjin_bangou.signature import SignatureCheck, SignatureStatus, verify_file_signatures
 
 # ---- 祝日 ----
 
@@ -237,21 +238,27 @@ class BulkFileVerification:
     """見つかった問題（多い場合は先頭の数件だけ）。空なら問題なし。"""
     problem_count: int
     """問題の総数。"""
+    signatures: tuple[SignatureCheck, ...] = ()
+    """署名の確認結果（中の CSV・XML ごと）。署名を確かめなかった場合は空。"""
 
     @property
     def is_valid(self) -> bool:
-        """問題がなければ True。"""
+        """問題がなければ True。署名がないだけ（MISSING）は問題にしない。"""
         return self.problem_count == 0
 
 
 def verify_bulk_file(
-    parts: Iterable[BulkFileName], *, csv_encoding: CsvEncoding | str = CsvEncoding.AUTO
+    parts: Iterable[BulkFileName],
+    *,
+    csv_encoding: CsvEncoding | str = CsvEncoding.AUTO,
+    verify_signature: bool = True,
 ) -> BulkFileVerification:
     """1 つの一括ファイル（分割されている場合は _01, _02 … のすべて）を読み、中身がファイル名と合っているかを調べる。
 
     - 一連番号が 1 から抜けなく続いているか（分割をまたいで通し番号）
     - 差分ファイル: 全行の更新年月日がファイル名の日付と同じか
     - 全件ファイル: 更新年月日がファイル名の日付より後の行がないか
+    - ``verify_signature`` が True なら、署名（.asc）が国税庁の鍵による正しい署名か（:mod:`houjin_bangou.signature`）
     """
     files = tuple(sorted(parts, key=lambda p: p.part or 0))
     if not files:
@@ -288,4 +295,18 @@ def verify_bulk_file(
     if count == 0 and first.kind is BulkFileKind.ALL:
         report(f"{os.path.basename(first.path)}: 行がありません。")
 
-    return BulkFileVerification(files=files, row_count=count, problems=tuple(problems), problem_count=problem_count)
+    signatures: list[SignatureCheck] = []
+    if verify_signature:
+        for f in files:
+            for check in verify_file_signatures(f.path):
+                signatures.append(check)
+                if check.status is SignatureStatus.INVALID:
+                    report(f"{check.name}: 署名が正しくありません（{check.reason}）。")
+
+    return BulkFileVerification(
+        files=files,
+        row_count=count,
+        problems=tuple(problems),
+        problem_count=problem_count,
+        signatures=tuple(signatures),
+    )

@@ -47,5 +47,8 @@
   - `bulk_files.py`（`get_holidays`・`diff_provided_dates`・`BulkFileName`・`check_diff_coverage`・`verify_bulk_file`）と `check_command.py`
   - 祝日は 2022〜2099 年で `jpholiday` と一致することをテストで確認（dev 依存に `jpholiday` を追加）
   - `houjin check` の出力は C# 版とバイト単位で一致（実物の差分 3 種の `--verify` を含む）。`scripts/compare_with_csharp.sh` に追加
+- [x] C# 版の PGP 署名の検証（`BulkFileSignature` → `signature.py`）を移す（2026-12-15）
+  - 標準ライブラリだけで実装（hashlib と整数演算で RSA PKCS#1 v1.5 を確かめる）。テスト用に実物の差分 zip を `tests/data/bulk/signed/` に置いた
+  - `houjin check --verify` の出力は、正しい署名・書き換えたデータ・壊れた署名ファイルのどれでも C# 版とバイト単位で一致
 - [ ] C# 版との比較を CI で自動化する（C# 版のリポジトリが private なので、読み取り用のトークンが要る）
 - [ ] C# 版の TODO.md の「実 API で確認」の結果を反映する（アプリケーションID 発行後）

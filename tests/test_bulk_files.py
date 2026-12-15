@@ -196,7 +196,7 @@ def test_cli_check_verify_reads_contents(data: Path, tmp_path: Path) -> None:
         app_id=None,
     )
     assert code == 1
-    assert f"  OK  {os.path.join(tmp_path, 'diff_20261208.csv')}（3 行）" in out
+    assert f"  OK  {os.path.join(tmp_path, 'diff_20261208.csv')}（3 行、署名なし）" in out
     assert f"  NG  {os.path.join(tmp_path, 'diff_20261209.csv')}（3 行、問題 3 件）" in out
 
 

@@ -88,11 +88,13 @@ for c in read_file("11_saitama_all_20261130.zip"):
 
 ```sh
 houjin check ~/Downloads/houjin            # フォルダの中を調べる
-houjin check ~/Downloads/houjin --verify   # 中身（一連番号の抜け、更新年月日とファイル名の日付）も調べる
+houjin check ~/Downloads/houjin --verify   # 中身（一連番号の抜け、更新年月日とファイル名の日付、PGP 署名）も調べる
 houjin check diffs/ --all-date 2026-11-30  # 全件ファイルを置いていない場合（DB に反映済みの全件の日付を指定）
 ```
 
 既定では、今日より前の最後の提供日までを調べます（`--until` で変更可）。抜けや中身の問題があると終了コード 1 です。ライブラリでは `diff_provided_dates`・`check_diff_coverage`・`verify_bulk_file` が使えます。提供日は祝日を計算して求めています（2022〜2099 年の現行法。春分・秋分は近似式）。
+
+`--verify` では、zip に入っている署名（.asc）が国税庁の公開鍵による正しい署名かも確かめます（`verify_file_signatures`。外部ライブラリは使いません）。公開鍵は[法人番号公表サイトの「PGP公開鍵について」](https://www.houjin-bangou.nta.go.jp/pc/download/kokaikagi/index.html)に掲載されているもの（フィンガープリント `F410 9E82 1F0D E67C 4BA1 947C 4BCD 87A2 4D61 5230`）を埋め込んでいます。全国版の全件（Unicode 版 CSV、586 万行）の確認は約 74 秒でした（C# 版は約 13 秒）。
 
 ### 保存した Web-API の応答 XML を読む
 
