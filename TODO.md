@@ -27,7 +27,15 @@
   - CSV は標準の `csv`、XML は `iterparse` で 1 件ずつ読み、読み終えた要素は捨てる。文字コード判定は C# 版と同じ（先頭 64KB が UTF-8 として正しいか）
   - C# 版のテストをすべて移した（57 件）。`tests/data` の 4 ファイルを両方で読み、C# 版 `houjin file` の JSON と `to_dict()` の結果が一致することを確認した
   - 27 万行（74 MB）の CSV を読み切るのに約 3.3 秒（C# 版は書き出し込みで約 1.6 秒）
-- [ ] Web-API クライアント（`/num`・`/diff`・`/name`、分割応答の全件取得、エラー処理。`HoujinBangouClient` 相当）
-- [ ] CLI（`num`・`diff`・`name`・`convert`・`file`、JSON / CSV 出力。オプション名と出力は C# 版とそろえる）
-- [ ] C# 版と出力が一致するかを CI で比べる（同じ `tests/data` を両方の `houjin` に通して差分を取る）
+- [x] Web-API クライアント（`HoujinBangouClient` 相当）を移す（2026-12-15）
+  - 同期版 `HoujinBangouClient` と非同期版 `AsyncHoujinBangouClient`（どちらも httpx）。分割応答は `iter_diff` / `iter_name` でたどる
+  - URL の組み立て（空白は `%20`、パラメータの順番）、エラー本文の解析（「コード,メッセージ」、UTF-8 → cp932）は C# 版と同じ
+  - `repr()` や例外にアプリケーションID を出さない
+- [x] CLI（`num`・`diff`・`name`・`convert`・`file`）を移す（2026-12-15）。オプション名・終了コード・出力は C# 版とそろえた
+- [x] C# 版のクライアント・CLI のテストを移した（全 101 件）
+- [x] C# 版と出力が一致するかを確かめるスクリプト `scripts/compare_with_csharp.sh` を追加（2026-12-15）
+  - `convert`・`file`（絞り込み含む）で、CSV はバイト単位、JSON は内容が一致した。27 万行の CSV でも一致
+  - JSON は C# 版が一部の文字（`&` `"` や JIS 第一・第二水準外の文字など）を `\uXXXX` にエスケープするため、バイト単位では一致しない（内容は同じ）
+  - 27 万行（74 MB）の CSV を CSV に書き出すのに約 5 秒（C# 版は約 1.6 秒）
+- [ ] C# 版との比較を CI で自動化する（C# 版のリポジトリが private なので、読み取り用のトークンが要る）
 - [ ] C# 版の TODO.md の「実 API で確認」の結果を反映する（アプリケーションID 発行後）

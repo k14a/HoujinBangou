@@ -5,12 +5,54 @@ Python client library and CLI for the Japan National Tax Agency Corporate Number
 
 > **非公式**のライブラリです。国税庁とは関係ありません。
 
-C# 版 [HoujinBangou](https://github.com/k14a/HoujinBangou) の Python 移植です。**移植中**で、いまは土台（データ型・コード表・法人番号のチェックデジット）と、応答 XML・一括ファイルの読み込みがあります。
+C# 版 [HoujinBangou](https://github.com/k14a/HoujinBangou) の Python 移植です。ライブラリ（Web-API クライアント・一括ファイルの読み込み）と CLI `houjin` がそろいました。CLI のオプションと出力は C# 版と同じです。
 進み具合は [TODO.md](TODO.md) を見てください。
 
 対象: Python 3.10 以降
 
-## 使い方（いま使えるもの）
+## Web-API クライアント
+
+```python
+from datetime import date
+
+from houjin_bangou import CorporationCategory, DiffQuery, HoujinBangouClient, NameQuery, NameSearchMode
+
+with HoujinBangouClient.from_env() as client:  # 環境変数 HOUJIN_BANGOU_APP_ID を読む
+    # 法人番号で取得（最大 10 件）
+    r = client.get_by_number(["7000012050002"])
+    for c in r.corporations:
+        print(c.corporate_number, c.name, c.prefecture_name, c.city_name, c.street_number)
+
+    # 取得期間を指定して、分割された結果をすべて取得
+    query = DiffQuery(
+        date(2026, 12, 1), date(2026, 12, 14), address="13", kinds=[CorporationCategory.REGISTERED_CORPORATION]
+    )
+    for c in client.iter_diff(query):
+        print(c.name)
+
+    # 法人名で検索（部分一致）
+    found = client.search_by_name(NameQuery("サンプル", mode=NameSearchMode.PARTIAL, include_closed=False))
+```
+
+非同期版の `AsyncHoujinBangouClient` もあります（`async with` / `async for` で使う）。
+API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api_message`）になります。メッセージにアプリケーションID は含めません。
+
+## CLI
+
+```sh
+pip install -e .                                  # houjin コマンドが入る
+houjin num 7000012050002 5111101000006            # JSON で出力
+houjin num 7000012050002 --history -f csv -o out.csv --bom
+houjin diff --from 2026-12-01 --to 2026-12-14 --address 13 --all -f csv
+houjin name "サンプル" --mode partial --exclude-closed
+houjin convert response.xml -f csv                # 保存済みの応答XMLを変換（ID不要）
+houjin file 11_saitama_all_20261130.zip --kind 03 --exclude-closed -f csv   # 一括ファイル（ID不要）
+houjin --help
+```
+
+終了コード: 0 成功 / 1 API・通信エラー / 2 引数の誤り / 3 アプリケーションID未設定
+
+## その他の機能
 
 ```python
 from houjin_bangou import is_valid, get_category, KIND
@@ -54,6 +96,9 @@ ID はソースコードや設定ファイルに書かず、環境変数 `HOUJIN
 
 ## 開発
 
+**変更はまず C# 版（[k14a/HoujinBangou](https://github.com/k14a/HoujinBangou)）で行い、そのあと Python 版へ移植します。**
+C# 版を正とし、移植したら下の `scripts/compare_with_csharp.sh` で出力が一致することを確かめてください。
+
 ```sh
 python -m venv .venv
 . .venv/bin/activate
@@ -63,7 +108,12 @@ ruff check . && ruff format --check .
 mypy
 ```
 
-`tests/data/` は C# 版の `tests/HoujinBangou.Tests/TestData/` をそのまま写したものです。C# 版と同じ入力から同じ出力が出ることを確かめるために使います。
+`tests/data/` は C# 版の `tests/HoujinBangou.Tests/TestData/` をそのまま写したものです。
+C# 版と出力が一致するかは、C# 版の CLI をビルドしてから次で確かめられます。
+
+```sh
+scripts/compare_with_csharp.sh "dotnet ../HoujinBangou/src/HoujinBangou.Cli/bin/Release/net10.0/houjin.dll"
+```
 
 ## 出典・利用規約
 
