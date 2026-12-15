@@ -76,6 +76,7 @@ houjin num 7000012050002 --history -f csv -o out.csv --bom
 houjin diff --from 2026-12-01 --to 2026-12-14 --address 13 --all -f csv
 houjin name "サンプル" --mode partial --exclude-closed
 houjin convert response.xml -f csv                # 保存済みの応答XMLを変換（ID不要）
+houjin file 13_tokyo_all_20261130.zip -f csv     # 一括ファイルを読む（ID不要）
 houjin --help
 ```
 
@@ -91,6 +92,28 @@ houjin --help
 `num` は 11 件以上の法人番号を渡すと 10 件ずつに分けて取得します。
 
 終了コード: 0 成功 / 1 API・通信エラー / 2 引数の誤り / 3 アプリケーションID未設定
+
+## 一括ファイル（全件・差分データ）を読む
+
+法人番号公表サイトからダウンロードできる都道府県ごとの全件データ・差分データ（zip）を、アプリケーションID なしで読めます。
+zip のまま、または展開した CSV / XML を指定します。CSV は **Unicode 版**を使ってください（Shift_JIS 版は JIS 第一・第二水準にない文字が置き換えられています）。
+
+```csharp
+await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip"))
+{
+    if (CodeTables.GetCategory(c.Kind) == CorporationCategory.RegisteredCorporation && c.CloseDate is null)
+        Console.WriteLine($"{c.CorporateNumber} {c.Name}");
+}
+```
+
+```sh
+houjin file 11_saitama_all_20261130.zip --kind 03 --exclude-closed -f csv -o saitama.csv
+houjin file 11_saitama_all_20261130_01.zip 11_saitama_all_20261130_02.zip --address 11201 --name 工業
+```
+
+- 1 件ずつ読むので、全件ファイル（数百 MB）でもメモリに全部は載せません。
+- CSV の文字コードは自動判定します（`--encoding utf8|sjis` で指定も可）。
+- 絞り込み: `--address`（都道府県 2 桁 / 市区町村 5 桁）、`--kind`（01〜04）、`--name`（部分一致）、`--exclude-closed`、`--exclude-hihyoji`
 
 ## 開発
 

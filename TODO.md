@@ -69,6 +69,37 @@
 - [ ] 6. 実際の応答 XML を保存してテストデータに加え、パーサーとの差を直す
 - [ ] 確認が済んだら README の「仕様の推測・未確認事項」を更新する
 
+# TODO: 法人番号公表サイトの一括ファイル（全件・差分データ）を読めるようにする（2026-12-15）
+
+## 背景
+
+- 法人番号公表サイトでは、都道府県ごとの全件データ（月末時点）と差分データを zip でダウンロードできる。アプリケーションID は不要。
+- Web-API は 1 回 2,000 件ずつ・アクセス数の制限があるため、全件の照合や集計にはファイルのほうが向いている。
+- 第二編 別紙１の題名が「リソース定義書（ダウンロードファイル、Web-API）」で、項目定義は Web-API と共通。
+
+## 実物の確認結果（埼玉県 全件 2026-11-30、詳細は「国税庁の一括ファイルの形式を確かめる」スレッドの報告）
+
+- CSV はヘッダー行なし・30 列。並びは Web-API Ver.4 の XML 要素順（`Corporation` 型）と同じ。文字列だけダブルクォートで囲む。
+- CSV には Shift_JIS 版（CRLF）と Unicode 版（UTF-8・BOM なし・LF）があり、zip 名も中の CSV 名も同じでファイル名では区別できない。
+  Shift_JIS 版は JIS 第一・第二水準にない文字を置き換えている（`Ⅱ` → `ＩＩ`、`𣳾` → `泰`。埼玉で 1,904 行）。**Unicode 版を正とする。**
+- XML はルート `corporations` の直下に `corporation` が並ぶだけ（lastUpdateDate・count などのヘッダー要素はない）。
+  1 ファイルが 100 MB を超えると `_01`・`_02` に分割され、sequenceNumber は通し番号。
+- zip には PGP 署名（`.asc`）が同梱される。
+
+## 対応内容
+
+- [x] ライブラリに `CorporationFile.ReadAsync`（zip / CSV / XML を 1 件ずつ `IAsyncEnumerable<Corporation>` で返す）を追加する（2026-12-15）
+  - CSV の文字コードは先頭 64KB が UTF-8 として正しいかで自動判定（`CsvFileEncoding` で指定も可）。判定結果は `CsvEncodingResolved` で通知する
+  - XML は `XmlReader` で 1 件ずつ読む（既存の `CorporationXmlParser` は全体を読み込むため使わない）
+  - zip の中は CSV・XML だけをエントリ名の順に読み、`.asc` は読み飛ばす
+- [x] CLI に `houjin file` を追加する（`--address`・`--kind`・`--name`・`--exclude-closed`・`--exclude-hihyoji`・`--encoding`）（2026-12-15）
+  - Shift_JIS 版を読んだときは標準エラーに注意を出す
+  - 27 万行（74 MB）の CSV を CSV に書き出すのに約 1.6 秒（クラウド環境、Release ビルド）
+- [x] テスト用に実物の先頭数行を `tests/HoujinBangou.Tests/TestData/bulk/` に置き、テストを追加する（2026-12-15）
+- [ ] 差分データのファイルを実物で確認する（今回は全件データのみ確認。差分は `latest`・`process` の値の出方が違うはず）
+- [ ] Shift_JIS 版で置き換えられた文字の扱いを決める（Unicode 版を使うよう README で案内しているだけ）
+- [ ] ダウンロードの自動化を検討する（このクラウド環境からは国税庁のサイトに直接つながらないため、手元の Mac で試す）
+
 # 今後の候補（未着手・やるかは未定）
 
 - NuGet へ公開する（ライブラリ `HoujinBangou`、CLI `HoujinBangou.Cli`）。現時点ではリポジトリは private のまま

@@ -41,4 +41,17 @@ public static class CodeTables
         ["21"] = "登記官による閉鎖",
         ["31"] = "その他の清算の結了等",
     };
+
+    /// <summary>
+    /// 法人種別（kind、3 桁）を検索条件の区分（01〜04）に対応させる。
+    /// 1xx 国の機関、2xx 地方公共団体、3xx 設立登記法人、4xx 外国会社等・その他。該当しなければ null。
+    /// </summary>
+    public static CorporationCategory? GetCategory(string? kind) => kind is { Length: 3 } ? kind[0] switch
+    {
+        '1' => CorporationCategory.NationalOrgan,
+        '2' => CorporationCategory.LocalGovernment,
+        '3' => CorporationCategory.RegisteredCorporation,
+        '4' => CorporationCategory.Other,
+        _ => null,
+    } : null;
 }

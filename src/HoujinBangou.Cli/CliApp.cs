@@ -17,7 +17,7 @@ internal static class CliApp
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -30,6 +30,9 @@ internal static class CliApp
                       [--address <コード>] [--kind <01..04,...>] [--history] [--exclude-closed]
                       [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all | --divide <n>]
           houjin convert <応答XMLファイル>     (API を呼ばずに XML を変換)
+          houjin file <一括ファイル>... [--address <コード>] [--kind <01..04,...>] [--name <文字列>]
+                      [--exclude-closed] [--exclude-hihyoji] [--encoding auto|utf8|sjis]
+                                              (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
 
         共通オプション:
           -f, --format json|csv   出力形式（既定: json）
@@ -42,6 +45,10 @@ internal static class CliApp
         num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。
         diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
         --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
+        file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
+              --address は都道府県コード（2 桁）か、都道府県＋市区町村コード（5 桁）。
+              --name は商号又は名称に含まれる文字列（部分一致）。
+              CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 
         アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
 
@@ -87,7 +94,11 @@ internal static class CliApp
             HoujinBangouClient? client = null;
             var warnings = new List<string>();
 
-            if (command == "convert")
+            if (command == "file")
+            {
+                items = BuildFile(parsed, stderr, cancellationToken);
+            }
+            else if (command == "convert")
             {
                 var file = SinglePositional(parsed, "XML ファイル");
                 parsed.EnsureAllConsumed();
@@ -152,7 +163,7 @@ internal static class CliApp
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitUsage;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or FormatException or System.Xml.XmlException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or FormatException or System.Xml.XmlException)
         {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitError;
@@ -161,6 +172,71 @@ internal static class CliApp
         {
             await stderr.WriteLineAsync("中断しました。");
             return ExitError;
+        }
+    }
+
+    private static IAsyncEnumerable<Corporation> BuildFile(ParsedArgs parsed, TextWriter stderr, CancellationToken ct)
+    {
+        var paths = parsed.Positionals.ToList();
+        if (paths.Count == 0)
+            throw new UsageException("一括ファイル（.zip / .csv / .xml）を指定してください。");
+        foreach (var p in paths)
+        {
+            if (!File.Exists(p))
+                throw new UsageException($"ファイルが見つかりません: {p}");
+        }
+
+        var address = parsed.Get("--address");
+        if (address is not null && !(address.Length is 2 or 5 && address.All(char.IsAsciiDigit)))
+            throw new UsageException($"--address は 2 桁か 5 桁の数字で指定してください: {address}");
+        var kinds = ParseKinds(parsed.Get("--kind"));
+        var name = parsed.Get("--name");
+        if (name is { Length: 0 })
+            throw new UsageException("--name に空文字は指定できません。");
+        var excludeClosed = parsed.Has("--exclude-closed");
+        var excludeHihyoji = parsed.Has("--exclude-hihyoji");
+        var encoding = parsed.Get("--encoding")?.ToLowerInvariant() switch
+        {
+            null or "auto" => CsvFileEncoding.Auto,
+            "utf8" or "utf-8" => CsvFileEncoding.Utf8,
+            "sjis" or "shift_jis" or "cp932" => CsvFileEncoding.ShiftJis,
+            var v => throw new UsageException($"--encoding は auto, utf8, sjis のいずれかを指定してください: {v}"),
+        };
+        parsed.EnsureAllConsumed();
+
+        var options = new CorporationFileOptions
+        {
+            CsvEncoding = encoding,
+            CsvEncodingResolved = (file, isShiftJis) =>
+            {
+                if (isShiftJis)
+                    stderr.WriteLine($"注意: {file} は Shift_JIS 版として読みます。JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。");
+            },
+        };
+
+        bool Match(Corporation c) =>
+            (address is null || (address.Length == 2
+                ? c.PrefectureCode == address
+                : c.PrefectureCode + c.CityCode == address))
+            && (kinds is null || (CodeTables.GetCategory(c.Kind) is { } cat && kinds.Contains(cat)))
+            && (name is null || (c.Name?.Contains(name, StringComparison.Ordinal) ?? false))
+            && (!excludeClosed || c.CloseDate is null)
+            && (!excludeHihyoji || !c.Hihyoji);
+
+        return ReadFiles(paths, options, Match, ct);
+    }
+
+    private static async IAsyncEnumerable<Corporation> ReadFiles(
+        List<string> paths, CorporationFileOptions options, Func<Corporation, bool> match,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        foreach (var path in paths)
+        {
+            await foreach (var c in CorporationFile.ReadAsync(path, options, ct))
+            {
+                if (match(c))
+                    yield return c;
+            }
         }
     }
 
