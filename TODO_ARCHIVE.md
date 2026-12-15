@@ -2,6 +2,17 @@
 
 完了済みの TODO を TODO.md から移動したもの。
 
+## TODO: CI がデフォルトブランチ `develop` への push で動かない（2026-12-15）
+
+### 背景
+
+- `.github/workflows/ci.yml` は `push: branches: [main]` になっていたが、このリポジトリのデフォルトブランチは `develop`（`main` はまだない）。
+- PR では動くが、`develop` へのマージ後には動かなかった。
+
+### 対応内容
+
+- [x] CI の `push` 対象を `[develop, main]` にする（2026-12-15）。`main` は今後リリース用に作る場合に備えて残した。
+
 ## TODO: C# クライアントライブラリと CLI の初版（2026-12-15、PR #1）
 
 ### 対応内容
