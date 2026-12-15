@@ -96,6 +96,9 @@ ID はソースコードや設定ファイルに書かず、環境変数 `HOUJIN
 
 ## 開発
 
+**変更はまず C# 版（[k14a/HoujinBangou](https://github.com/k14a/HoujinBangou)）で行い、そのあと Python 版へ移植します。**
+C# 版を正とし、移植したら下の `scripts/compare_with_csharp.sh` で出力が一致することを確かめてください。
+
 ```sh
 python -m venv .venv
 . .venv/bin/activate
