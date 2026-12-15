@@ -1,0 +1,109 @@
+using System.IO.Compression;
+using System.Text;
+
+namespace HoujinBangou.Tests;
+
+public class BulkFileSignatureTests : IDisposable
+{
+    // 法人番号公表サイトからダウンロードした差分ファイル（Unicode 版 CSV と、その署名 .asc 入り）
+    private static readonly string SignedZip = TestData.Path("bulk/signed/diff_20261208.zip");
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("houjin-sig-tests").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    /// <summary>署名済み zip を展開して、CSV と .asc を一時フォルダに置く。</summary>
+    private (string Csv, string Asc) Extract()
+    {
+        ZipFile.ExtractToDirectory(SignedZip, _dir);
+        return (Path.Combine(_dir, "diff_20261208.csv"), Path.Combine(_dir, "diff_20261208.csv.asc"));
+    }
+
+    [Fact]
+    public async Task Signed_zip_from_nta_is_valid()
+    {
+        var checks = await BulkFileSignature.VerifyFileAsync(SignedZip);
+
+        var check = Assert.Single(checks);
+        Assert.Equal("diff_20261208.csv", check.Name);
+        Assert.Equal(SignatureStatus.Valid, check.Status);
+        Assert.Equal(new DateOnly(2026, 12, 8), DateOnly.FromDateTime(check.SignedAt!.Value.UtcDateTime));
+    }
+
+    [Fact]
+    public async Task Extracted_csv_with_asc_is_valid_and_without_asc_is_missing()
+    {
+        var (csv, asc) = Extract();
+        Assert.Equal(SignatureStatus.Valid, Assert.Single(await BulkFileSignature.VerifyFileAsync(csv)).Status);
+
+        File.Delete(asc);
+        Assert.Equal(SignatureStatus.Missing, Assert.Single(await BulkFileSignature.VerifyFileAsync(csv)).Status);
+    }
+
+    [Fact]
+    public async Task Modified_data_is_invalid()
+    {
+        var (csv, asc) = Extract();
+        var bytes = File.ReadAllBytes(csv);
+        bytes[100] ^= 0x01; // 1 ビットだけ変える
+        File.WriteAllBytes(csv, bytes);
+
+        var check = Assert.Single(await BulkFileSignature.VerifyFileAsync(csv));
+
+        Assert.Equal(SignatureStatus.Invalid, check.Status);
+        Assert.NotNull(check.Reason);
+    }
+
+    [Fact]
+    public async Task Modified_data_inside_zip_is_invalid()
+    {
+        var (csv, asc) = Extract();
+        File.AppendAllText(csv, "2203,9999999999999\n");
+        var zip = Path.Combine(_dir, "tampered", "diff_20261208.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            archive.CreateEntryFromFile(csv, "diff_20261208.csv");
+            archive.CreateEntryFromFile(asc, "diff_20261208.csv.asc");
+        }
+
+        Assert.Equal(SignatureStatus.Invalid, Assert.Single(await BulkFileSignature.VerifyFileAsync(zip)).Status);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n")]
+    [InlineData("-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAd\n-----END PGP SIGNATURE-----\n")]
+    public async Task Broken_signature_file_is_invalid(string asc)
+    {
+        var check = await BulkFileSignature.VerifyAsync(
+            "x.csv", new MemoryStream([1, 2, 3]), new MemoryStream(Encoding.ASCII.GetBytes(asc)));
+
+        Assert.Equal(SignatureStatus.Invalid, check.Status);
+        Assert.Contains("署名ファイルを読めません", check.Reason);
+    }
+
+    [Fact]
+    public async Task Verifier_reports_invalid_signature_as_problem()
+    {
+        var (csv, _) = Extract();
+        File.AppendAllText(csv, "\n");
+
+        var v = await BulkFileVerifier.VerifyAsync([BulkFileName.TryParse(csv)!]);
+
+        Assert.False(v.IsValid);
+        Assert.Contains(v.Problems, p => p.Contains("署名が正しくありません"));
+    }
+
+    [Fact]
+    public async Task Cli_check_verify_shows_signature_ok()
+    {
+        var stdout = new StringWriter();
+        var exit = await HoujinBangou.Cli.CliApp.RunAsync(
+            ["check", SignedZip, "--all-date", "2026-12-07", "--until", "2026-12-08", "--today", "2026-12-09", "--verify"],
+            stdout, new StringWriter(), _ => null);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("（2,202 行、署名 OK）", stdout.ToString());
+    }
+}

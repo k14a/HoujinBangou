@@ -196,7 +196,7 @@ public class BulkFilesTests : IDisposable
             "check", _dir, "--all-date", "2026-12-07", "--until", "2026-12-09", "--today", "2026-12-10", "--verify");
 
         Assert.Equal(1, exit);
-        Assert.Contains("  OK  " + Path.Combine(_dir, "diff_20261208.csv") + "（3 行）", output);
+        Assert.Contains("  OK  " + Path.Combine(_dir, "diff_20261208.csv") + "（3 行、署名なし）", output);
         Assert.Contains("  NG  " + Path.Combine(_dir, "diff_20261209.csv") + "（3 行、問題 3 件）", output);
     }
 

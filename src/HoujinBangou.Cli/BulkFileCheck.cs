@@ -93,7 +93,7 @@ internal static class BulkFileCheck
                 BulkFileVerification v;
                 try
                 {
-                    v = await BulkFileVerifier.VerifyAsync(group, options, ct);
+                    v = await BulkFileVerifier.VerifyAsync(group, options, verifySignature: true, ct);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or System.Xml.XmlException)
                 {
@@ -103,7 +103,7 @@ internal static class BulkFileCheck
                 }
                 if (v.IsValid)
                 {
-                    await stdout.WriteLineAsync($"  OK  {label}（{Count(v.RowCount)} 行）");
+                    await stdout.WriteLineAsync($"  OK  {label}（{Count(v.RowCount)} 行、{SignatureLabel(v.Signatures)}）");
                 }
                 else
                 {
@@ -116,6 +116,15 @@ internal static class BulkFileCheck
         }
 
         return ok ? CliApp.ExitOk : CliApp.ExitError;
+    }
+
+    private static string SignatureLabel(IReadOnlyList<SignatureCheck> signatures)
+    {
+        if (signatures.Count > 0 && signatures.All(s => s.Status == SignatureStatus.Valid))
+            return "署名 OK";
+        if (signatures.All(s => s.Status == SignatureStatus.Missing))
+            return "署名なし";
+        return "署名なしのファイルあり";
     }
 
     private static DateOnly LastProvidedBefore(DateOnly today)
