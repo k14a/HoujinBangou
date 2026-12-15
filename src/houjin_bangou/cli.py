@@ -1,37 +1,442 @@
-"""houjin コマンド（C# 版 HoujinBangou.Cli の移植。コマンドは移植しながら追加する）。"""
+"""houjin コマンド（C# 版 HoujinBangou.Cli の移植）。
+
+コマンド・オプション名・出力（JSON / CSV の項目と並び）・終了コードは C# 版とそろえる。
+"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import csv
+import json
+import os
 import sys
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from datetime import date
+from pathlib import Path
+from typing import IO, NoReturn, TextIO
 
-from houjin_bangou import ATTRIBUTION, __version__
+import httpx
+
+from houjin_bangou import __version__
+from houjin_bangou.bulk_file import CsvEncoding, read_file
+from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient
+from houjin_bangou.codes import CorporationCategory, get_category
+from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
+from houjin_bangou.corporate_number import is_valid
+from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
+from houjin_bangou.models import FIELD_NAMES, Corporation, CorporationsResponse
+from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
+from houjin_bangou.xml_parser import parse_response
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 EXIT_NO_APP_ID = 3
 
+#: 分割ファイルを続けて取得するときの既定の間隔（ミリ秒）。アクセス制限を避けるため控えめにする。
+DEFAULT_INTERVAL_MS = 1000
+
+ClientFactory = Callable[[str, float], HoujinBangouClient]
+
+_EPILOG = f"""\
+num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。
+diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
+--kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
+file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
+      CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
+
+アプリケーションIDは環境変数 {APP_ID_ENVIRONMENT_VARIABLE} から読みます。
+
+出典: このツールは国税庁法人番号システム Web-API 機能を利用して情報を取得します。
+      取得した情報の内容は国税庁によって保証されたものではありません。
+      （{ATTRIBUTION}）
+"""
+
+
+class UsageError(Exception):
+    """引数の誤り（終了コード 2）。"""
+
+
+class MissingAppIdError(Exception):
+    """アプリケーションID が未設定（終了コード 3）。"""
+
+
+class _Parser(argparse.ArgumentParser):
+    """エラーを例外にして、日本語のメッセージで終了コード 2 を返せるようにする。"""
+
+    def error(self, message: str) -> NoReturn:
+        raise UsageError(message)
+
+
+# ---- 引数の変換 ----
+
+
+def _date(text: str) -> date:
+    try:
+        if len(text) != 10:
+            raise ValueError
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"YYYY-MM-DD 形式で指定してください: {text}") from None
+
+
+def _kinds(text: str) -> list[CorporationCategory]:
+    kinds: list[CorporationCategory] = []
+    for part in (p.strip() for p in text.split(",")):
+        if not part:
+            continue
+        if not (part.isascii() and part.isdigit()) or not 1 <= int(part) <= 4:
+            raise argparse.ArgumentTypeError(f"01〜04 で指定してください: {part}")
+        kinds.append(CorporationCategory(int(part)))
+    return kinds
+
+
+def _non_negative(text: str) -> int:
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError(f"0 以上の整数で指定してください: {text}")
+    return int(text)
+
+
+def _positive(text: str) -> int:
+    value = _non_negative(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"1 以上の整数で指定してください: {text}")
+    return value
+
+
+def _address(text: str) -> str:
+    if len(text) not in (2, 5) or not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError(f"2 桁か 5 桁の数字で指定してください: {text}")
+    return text
+
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    common = _Parser(add_help=False)
+    common.add_argument("-f", "--format", choices=["json", "csv"], default="json", help="出力形式（既定: json）")
+    common.add_argument("-o", "--output", metavar="PATH", help="ファイルに出力（既定: 標準出力。UTF-8）")
+    common.add_argument("--bom", action="store_true", help="UTF-8 の BOM を付ける（Excel で CSV を開く場合など）")
+    common.add_argument(
+        "--interval",
+        type=_non_negative,
+        default=DEFAULT_INTERVAL_MS,
+        metavar="MS",
+        help="--all で分割ファイルを取得する間隔（既定: 1000）",
+    )
+
+    paging = _Parser(add_help=False)
+    group = paging.add_mutually_exclusive_group()
+    group.add_argument("--all", action="store_true", help="分割応答をすべて取得する")
+    group.add_argument(
+        "--divide", type=_positive, default=1, metavar="N", help="分割番号を指定して 1 ファイル分だけ取得"
+    )
+
+    parser = _Parser(
         prog="houjin",
         description="国税庁 法人番号システム Web-API (Ver.4) の結果や一括ファイルを JSON / CSV で出力します。",
-        epilog=f"出典: {ATTRIBUTION}",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"houjin {__version__}")
-    parser.add_subparsers(dest="command", metavar="<command>")
+    sub = parser.add_subparsers(dest="command", metavar="<command>", parser_class=_Parser)
+
+    p = sub.add_parser("num", parents=[common], help="法人番号を指定して取得する")
+    p.add_argument("numbers", nargs="+", metavar="法人番号")
+    p.add_argument("--history", action="store_true", help="変更履歴を含める")
+
+    p = sub.add_parser("diff", parents=[common, paging], help="取得期間を指定して取得する")
+    p.add_argument("--from", dest="from_date", type=_date, required=True, metavar="YYYY-MM-DD")
+    p.add_argument("--to", dest="to_date", type=_date, required=True, metavar="YYYY-MM-DD")
+    p.add_argument("--address", metavar="コード")
+    p.add_argument("--kind", type=_kinds, metavar="01..04,...")
+
+    p = sub.add_parser("name", parents=[common, paging], help="法人名を指定して検索する")
+    p.add_argument("name", metavar="商号又は名称")
+    p.add_argument("--mode", choices=["prefix", "partial", "1", "2"])
+    p.add_argument("--target", choices=["fuzzy", "exact", "english", "1", "2", "3"])
+    p.add_argument("--address", metavar="コード")
+    p.add_argument("--kind", type=_kinds, metavar="01..04,...")
+    p.add_argument("--history", action="store_true", help="変更履歴を含める")
+    closed = p.add_mutually_exclusive_group()
+    closed.add_argument("--exclude-closed", action="store_true", help="登記記録の閉鎖等を含めない")
+    closed.add_argument("--include-closed", action="store_true", help="登記記録の閉鎖等を含める")
+    p.add_argument("--from", dest="from_date", type=_date, metavar="YYYY-MM-DD", help="法人番号指定年月日の開始日")
+    p.add_argument("--to", dest="to_date", type=_date, metavar="YYYY-MM-DD", help="法人番号指定年月日の終了日")
+
+    p = sub.add_parser("convert", parents=[common], help="保存した応答 XML を変換する（API を呼ばない）")
+    p.add_argument("file", metavar="応答XMLファイル")
+
+    p = sub.add_parser("file", parents=[common], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
+    p.add_argument("files", nargs="+", metavar="一括ファイル")
+    p.add_argument("--address", type=_address, metavar="コード", help="都道府県 2 桁 / 都道府県＋市区町村 5 桁")
+    p.add_argument("--kind", type=_kinds, metavar="01..04,...")
+    p.add_argument("--name", metavar="文字列", help="商号又は名称に含まれる文字列（部分一致）")
+    p.add_argument("--exclude-closed", action="store_true", help="登記記録の閉鎖等がある法人を除く")
+    p.add_argument("--exclude-hihyoji", action="store_true", help="検索対象除外の法人を除く")
+    p.add_argument("--encoding", choices=["auto", "utf8", "utf-8", "sjis", "shift_jis", "cp932"], default="auto")
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+# ---- コマンド ----
+
+
+def _num(
+    args: argparse.Namespace, client: Callable[[], HoujinBangouClient], warnings: list[str]
+) -> Iterator[Corporation]:
+    numbers = [n.strip() for arg in args.numbers for n in arg.split(",") if n.strip()]
+    if not numbers:
+        raise UsageError("法人番号を指定してください。")
+    for n in numbers:
+        if len(n) != 13 or not (n.isascii() and n.isdigit()):
+            raise UsageError(f"法人番号は 13 桁の半角数字で指定してください: {n}")
+        if not is_valid(n):
+            warnings.append(f"{n} はチェックデジットが一致しません（存在しない番号の可能性があります）。")
+    c = client()
+    interval = args.interval / 1000
+
+    def fetch() -> Iterator[Corporation]:
+        for i in range(0, len(numbers), MAX_NUMBERS_PER_REQUEST):
+            if i > 0 and interval > 0:
+                time.sleep(interval)
+            yield from c.get_by_number(numbers[i : i + MAX_NUMBERS_PER_REQUEST], args.history).corporations
+
+    return fetch()
+
+
+def _diff(
+    args: argparse.Namespace, client: Callable[[], HoujinBangouClient], warnings: list[str]
+) -> Iterator[Corporation]:
+    query = DiffQuery(
+        from_date=args.from_date, to_date=args.to_date, address=args.address, kinds=args.kind, divide=args.divide
+    )
+    c = client()
+    return c.iter_diff(query) if args.all else _single_page(lambda: c.get_diff(query), warnings)
+
+
+_MODES = {
+    "prefix": NameSearchMode.PREFIX,
+    "1": NameSearchMode.PREFIX,
+    "partial": NameSearchMode.PARTIAL,
+    "2": NameSearchMode.PARTIAL,
+}
+_TARGETS = {
+    "fuzzy": NameSearchTarget.FUZZY,
+    "1": NameSearchTarget.FUZZY,
+    "exact": NameSearchTarget.EXACT,
+    "2": NameSearchTarget.EXACT,
+    "english": NameSearchTarget.ENGLISH,
+    "3": NameSearchTarget.ENGLISH,
+}
+
+
+def _name(
+    args: argparse.Namespace, client: Callable[[], HoujinBangouClient], warnings: list[str]
+) -> Iterator[Corporation]:
+    query = NameQuery(
+        name=args.name,
+        mode=_MODES.get(args.mode or ""),
+        target=_TARGETS.get(args.target or ""),
+        address=args.address,
+        kinds=args.kind,
+        include_history=True if args.history else None,
+        include_closed=False if args.exclude_closed else (True if args.include_closed else None),
+        assigned_from=args.from_date,
+        assigned_to=args.to_date,
+        divide=args.divide,
+    )
+    c = client()
+    return c.iter_name(query) if args.all else _single_page(lambda: c.search_by_name(query), warnings)
+
+
+def _single_page(fetch: Callable[[], CorporationsResponse], warnings: list[str]) -> Iterator[Corporation]:
+    response = fetch()
+    if response.has_next_division:
+        warnings.append(
+            f"結果は全 {response.count} 件で、{response.divide_size} 分割のうち {response.divide_number} 番目だけを"
+            "出力しました。全件は --all を指定してください。"
+        )
+    return iter(response.corporations)
+
+
+def _convert(args: argparse.Namespace, warnings: list[str]) -> Iterator[Corporation]:
+    with open(args.file, "rb") as f:
+        response = parse_response(f)
+    if response.has_next_division:
+        warnings.append(
+            f"このファイルは分割 {response.divide_number}/{response.divide_size} です（全 {response.count} 件）。"
+        )
+    return iter(response.corporations)
+
+
+def _file(args: argparse.Namespace, stderr: TextIO) -> Iterator[Corporation]:
+    for path in args.files:
+        if not Path(path).is_file():
+            raise UsageError(f"ファイルが見つかりません: {path}")
+    if args.name == "":
+        raise UsageError("--name に空文字は指定できません。")
+    encoding = {"utf-8": "utf8", "shift_jis": "sjis", "cp932": "sjis"}.get(args.encoding, args.encoding)
+    address: str | None = args.address
+    kinds: list[CorporationCategory] | None = args.kind
+    name: str | None = args.name
+
+    def on_encoding(file: str, is_sjis: bool) -> None:
+        if is_sjis:
+            stderr.write(
+                f"注意: {file} は Shift_JIS 版として読みます。"
+                "JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。\n"
+            )
+
+    def match(c: Corporation) -> bool:
+        if address is not None:
+            code = c.prefecture_code if len(address) == 2 else (c.prefecture_code or "") + (c.city_code or "")
+            if code != address:
+                return False
+        if kinds is not None and get_category(c.kind) not in kinds:
+            return False
+        if name is not None and name not in (c.name or ""):
+            return False
+        if args.exclude_closed and c.close_date is not None:
+            return False
+        return not (args.exclude_hihyoji and c.hihyoji)
+
+    def items() -> Iterator[Corporation]:
+        for path in args.files:
+            for c in read_file(path, csv_encoding=CsvEncoding(encoding), on_csv_encoding=on_encoding):
+                if match(c):
+                    yield c
+
+    return items()
+
+
+# ---- 出力 ----
+
+
+def _csv_value(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)
+
+
+def write_csv(items: Iterable[Corporation], out: IO[str]) -> None:
+    """CSV で書く。列名は API の XML 要素名と同じ。改行は CRLF（C# 版と同じ）。"""
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow([x for x, _ in FIELD_NAMES])
+    for c in items:
+        writer.writerow([_csv_value(getattr(c, attr)) for _, attr in FIELD_NAMES])
+
+
+def write_json(items: Iterable[Corporation], out: IO[str]) -> None:
+    """JSON 配列で書く。全件をメモリに溜めずに 1 件ずつ書く。"""
+    out.write("[")
+    first = True
+    for c in items:
+        out.write("\n" if first else ",\n")
+        first = False
+        out.write("  " + json.dumps(c.to_dict(), ensure_ascii=False, indent=2).replace("\n", "\n  "))
+    out.write("]\n" if first else "\n]\n")
+
+
+# ---- 本体 ----
+
+
+def run(
+    argv: Sequence[str],
+    stdout: TextIO,
+    stderr: TextIO,
+    *,
+    getenv: Callable[[str], str | None] = os.environ.get,
+    client_factory: ClientFactory | None = None,
+) -> int:
+    """houjin コマンドを実行して終了コードを返す（テスト用に入出力を差し替えられる）。"""
     parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.command is None:
-        parser.print_help(sys.stderr)
+    try:
+        if not argv:
+            stdout.write(parser.format_help())
+            return EXIT_USAGE
+        with contextlib.redirect_stdout(stdout):  # --help / --version の出力先
+            args = parser.parse_args(list(argv))
+        if args.command is None:
+            stdout.write(parser.format_help())
+            return EXIT_USAGE
+
+        warnings: list[str] = []
+        clients: list[HoujinBangouClient] = []
+
+        def create_client() -> HoujinBangouClient:
+            app_id = (getenv(APP_ID_ENVIRONMENT_VARIABLE) or "").strip()
+            if not app_id:
+                raise MissingAppIdError
+            interval = args.interval / 1000
+            c = (client_factory or _default_client)(app_id, interval)
+            clients.append(c)
+            return c
+
+        try:
+            if args.command == "num":
+                items = _num(args, create_client, warnings)
+            elif args.command == "diff":
+                items = _diff(args, create_client, warnings)
+            elif args.command == "name":
+                items = _name(args, create_client, warnings)
+            elif args.command == "convert":
+                items = _convert(args, warnings)
+            else:
+                items = _file(args, stderr)
+            _write(items, args, stdout)
+        finally:
+            for c in clients:
+                c.close()
+
+        for w in warnings:
+            stderr.write(f"注意: {w}\n")
+        return EXIT_OK
+    except SystemExit as e:  # --help / --version
+        return int(e.code or 0)
+    except UsageError as e:
+        stderr.write(f"エラー: {e}\n使い方は houjin --help を参照してください。\n")
         return EXIT_USAGE
-    return EXIT_OK  # pragma: no cover - コマンドは今後追加する
+    except MissingAppIdError:
+        stderr.write(f"エラー: 環境変数 {APP_ID_ENVIRONMENT_VARIABLE} にアプリケーションIDを設定してください。\n")
+        return EXIT_NO_APP_ID
+    except (HoujinBangouApiError, HoujinBangouFormatError, OSError, httpx.HTTPError) as e:
+        stderr.write(f"エラー: {e}\n")
+        return EXIT_ERROR
+    except ValueError as e:  # ライブラリ側の引数チェック
+        stderr.write(f"エラー: {e}\n")
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        stderr.write("中断しました。\n")
+        return EXIT_ERROR
+
+
+def _default_client(app_id: str, interval: float) -> HoujinBangouClient:
+    return HoujinBangouClient(app_id, division_interval=interval)
+
+
+def _write(items: Iterator[Corporation], args: argparse.Namespace, stdout: TextIO) -> None:
+    writer = write_csv if args.format == "csv" else write_json
+    if args.output is None:
+        if args.bom:
+            stdout.write("﻿")
+        writer(items, stdout)
+        stdout.flush()
+        return
+    # newline="" で書き、CSV の CRLF をそのまま残す
+    with open(args.output, "w", encoding="utf-8-sig" if args.bom else "utf-8", newline="") as f:
+        writer(items, f)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+    return run(sys.argv[1:] if argv is None else argv, sys.stdout, sys.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover

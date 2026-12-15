@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# C# 版と Python 版の houjin に同じ入力を通し、出力が一致するかを比べる。
+# CSV はバイト単位、JSON は内容（パース結果）で比べる。
+# C# 版は JSON の一部の文字（& " や JIS 第一・第二水準外の文字など）を \uXXXX にエスケープするため、バイト単位では比べない。
+#
+# 使い方: scripts/compare_with_csharp.sh <C# 版 houjin のコマンド> [追加の入力ファイル...]
+#   例: scripts/compare_with_csharp.sh "dotnet ../HoujinBangou/src/HoujinBangou.Cli/bin/Release/net10.0/houjin.dll"
+set -u
+CS=$1; shift
+PY=${PY:-houjin}
+DATA=$(dirname "$0")/../tests/data
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+fail=0
+
+check() {
+  $CS "$@" >"$tmp/cs" 2>/dev/null; local a=$?
+  $PY "$@" >"$tmp/py" 2>/dev/null; local b=$?
+  local same
+  if [[ " $* " == *" csv "* ]]; then
+    cmp -s "$tmp/cs" "$tmp/py" && same=1 || same=0
+  else
+    python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1])) != json.load(open(sys.argv[2])))" "$tmp/cs" "$tmp/py" \
+      && same=1 || same=0
+  fi
+  if [[ $same == 1 && $a == "$b" ]]; then echo "OK    $*"; else echo "DIFF  $* (exit $a / $b)"; fail=1; fi
+}
+
+for f in "$DATA"/num_two.xml "$DATA"/empty.xml "$DATA"/diff_page1.xml; do
+  check convert "$f"; check convert "$f" -f csv
+done
+for f in "$DATA"/bulk/* "$@"; do
+  check file "$f"; check file "$f" -f csv
+done
+csv="$DATA/bulk/saitama_all_utf8_head.csv"
+check file "$csv" --kind 02 -f csv
+check file "$csv" --address 11207 -f csv
+check file "$csv" --name 裁判所 --kind 01 -f csv
+check file "$csv" --exclude-closed --exclude-hihyoji -f csv
+exit $fail
