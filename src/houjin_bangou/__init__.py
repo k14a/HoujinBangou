@@ -25,11 +25,23 @@ from houjin_bangou.corporate_number import compute_check_digit, is_valid
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
 from houjin_bangou.models import Corporation, CorporationsResponse
 from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
+from houjin_bangou.signature import (
+    PUBLIC_KEY_FINGERPRINT,
+    SignatureCheck,
+    SignatureStatus,
+    verify_file_signatures,
+    verify_signature,
+)
 from houjin_bangou.xml_parser import parse_response
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "verify_signature",
+    "verify_file_signatures",
+    "SignatureStatus",
+    "SignatureCheck",
+    "PUBLIC_KEY_FINGERPRINT",
     "verify_bulk_file",
     "is_holiday",
     "is_diff_provided_on",

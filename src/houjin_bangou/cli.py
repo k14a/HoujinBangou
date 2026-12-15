@@ -49,7 +49,8 @@ file: zip のまま、または展開した CSV / XML を指定します。分�
       CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
        差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
-       ダウンロードできます。差分がそろっていない、または中身に問題があると終了コード 1 になります。
+       ダウンロードできます。--verify では中身と国税庁の PGP 署名（.asc）も調べます。
+       差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
 アプリケーションIDは環境変数 {APP_ID_ENVIRONMENT_VARIABLE} から読みます。
 
@@ -180,7 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-date", type=_date, metavar="YYYY-MM-DD", help="全件ファイルを置いていない場合に、反映済みの全件の日付"
     )
     p.add_argument("--today", type=_date, metavar="YYYY-MM-DD", help="今日の日付（既定: 日本時間の今日）")
-    p.add_argument("--verify", action="store_true", help="中身も読み、一連番号の抜けと更新年月日を調べる")
+    p.add_argument("--verify", action="store_true", help="中身も読み、一連番号の抜け・更新年月日・PGP 署名を調べる")
 
     p = sub.add_parser("file", parents=[common], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
     p.add_argument("files", nargs="+", metavar="一括ファイル")

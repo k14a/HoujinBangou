@@ -24,6 +24,7 @@ from houjin_bangou.bulk_files import (
     verify_bulk_file,
 )
 from houjin_bangou.errors import HoujinBangouFormatError
+from houjin_bangou.signature import SignatureCheck, SignatureStatus
 
 _EXTENSIONS = (".zip", ".csv", ".xml")
 _JST = timezone(timedelta(hours=9))
@@ -111,13 +112,21 @@ def run_check(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> bool:
                 stdout.write(f"  NG  {label}（読めません: {e}）\n")
                 continue
             if v.is_valid:
-                stdout.write(f"  OK  {label}（{v.row_count:,} 行）\n")
+                stdout.write(f"  OK  {label}（{v.row_count:,} 行、{_signature_label(v.signatures)}）\n")
             else:
                 ok = False
                 stdout.write(f"  NG  {label}（{v.row_count:,} 行、問題 {v.problem_count:,} 件）\n")
                 for p in v.problems:
                     stdout.write(f"      {p}\n")
     return ok
+
+
+def _signature_label(signatures: tuple[SignatureCheck, ...]) -> str:
+    if signatures and all(s.status is SignatureStatus.VALID for s in signatures):
+        return "署名 OK"
+    if all(s.status is SignatureStatus.MISSING for s in signatures):
+        return "署名なし"
+    return "署名なしのファイルあり"
 
 
 def _last_provided_before(today: date) -> date:
