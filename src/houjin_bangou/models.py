@@ -95,3 +95,24 @@ def _to_camel(snake: str) -> str:
 
 #: (XML 要素名, 属性名) の組。並びは CSV の列順・XML の要素順と同じ。
 FIELD_NAMES: tuple[tuple[str, str], ...] = tuple((_to_camel(f.name), f.name) for f in fields(Corporation))
+
+
+@dataclass(frozen=True, slots=True)
+class CorporationsResponse:
+    """Web-API の応答 1 回分（応答 XML の ``corporations`` 要素）。"""
+
+    last_update_date: date | None = None
+    """最終更新年月日。"""
+    count: int = 0
+    """総件数（分割された全ファイル分）。"""
+    divide_number: int = 0
+    """分割番号（1 始まり）。"""
+    divide_size: int = 0
+    """分割数。"""
+    corporations: tuple[Corporation, ...] = ()
+    """この応答に含まれる法人情報。"""
+
+    @property
+    def has_next_division(self) -> bool:
+        """まだ取得していない分割ファイルがあるかどうか。"""
+        return self.divide_number < self.divide_size
