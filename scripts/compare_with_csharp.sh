@@ -37,4 +37,17 @@ check file "$csv" --address 11207 -f csv
 check file "$csv" --name 裁判所 --kind 01 -f csv
 check file "$csv" --exclude-closed --exclude-hihyoji -f csv
 check file "$DATA/bulk/diff_utf8_excerpt.csv" --latest-only -f csv
+
+# check（日付の計算と文言）。CSV でも JSON でもないので、出力をバイト単位で比べる
+check_text() {
+  $CS check "$@" >"$tmp/cs" 2>&1; local a=$?
+  $PY check "$@" >"$tmp/py" 2>&1; local b=$?
+  if cmp -s "$tmp/cs" "$tmp/py" && [[ $a == "$b" ]]; then echo "OK    check $*"; else echo "DIFF  check $* (exit $a / $b)"; fail=1; fi
+}
+mkdir -p "$tmp/c"
+cp "$DATA/bulk/diff_utf8_excerpt.csv" "$tmp/c/diff_20261209.csv"
+touch "$tmp/c/00_zenkoku_all_20261130.zip" "$tmp/c/diff_20261201.zip" "$tmp/c/diff_20261127.zip" "$tmp/c/diff_20261205.zip"
+check_text "$tmp/c" --today 2026-12-15
+check_text "$tmp/c" --today 2027-01-20 --until 2027-01-19
+check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --verify
 exit $fail

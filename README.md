@@ -82,6 +82,18 @@ for c in read_file("11_saitama_all_20261130.zip"):
 
 データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
 
+### 差分ファイルがそろっているか調べる
+
+全件ファイルは毎月末日時点のものが提供され、それ以降は差分ファイルが土日・祝日・12/29〜1/3 を除く毎日提供されます（過去 40 日分まで）。一括ファイルで最新にするには、最新の全件ファイルと、その翌日以降のすべての差分が必要です。`houjin check` で抜けを調べられます。
+
+```sh
+houjin check ~/Downloads/houjin            # フォルダの中を調べる
+houjin check ~/Downloads/houjin --verify   # 中身（一連番号の抜け、更新年月日とファイル名の日付）も調べる
+houjin check diffs/ --all-date 2026-11-30  # 全件ファイルを置いていない場合（DB に反映済みの全件の日付を指定）
+```
+
+既定では、今日より前の最後の提供日までを調べます（`--until` で変更可）。抜けや中身の問題があると終了コード 1 です。ライブラリでは `diff_provided_dates`・`check_diff_coverage`・`verify_bulk_file` が使えます。提供日は祝日を計算して求めています（2022〜2099 年の現行法。春分・秋分は近似式）。
+
 ### 保存した Web-API の応答 XML を読む
 
 ```python

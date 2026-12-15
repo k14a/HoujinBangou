@@ -43,5 +43,9 @@
 - [x] C# 版の「DB への反映」（`CorporationChanges` → `group_changes` / `CorporationChange`、`docs/database.md`・`docs/sql/`）を移す（2026-12-15）
   - 実物の差分 3 種で 1,984 法人・過去情報 218 行・複数行の法人 154 にまとまることを確認（C# 版で確認した数と同じ）
   - Python 版の CLI の CSV でも docs/sql の手順で PostgreSQL 16 に入ることを確認
+- [x] C# 版の「差分がそろっているかの確認」（`houjin check`、祝日・提供日の計算、中身の確認）を移す（2026-12-15）
+  - `bulk_files.py`（`get_holidays`・`diff_provided_dates`・`BulkFileName`・`check_diff_coverage`・`verify_bulk_file`）と `check_command.py`
+  - 祝日は 2022〜2099 年で `jpholiday` と一致することをテストで確認（dev 依存に `jpholiday` を追加）
+  - `houjin check` の出力は C# 版とバイト単位で一致（実物の差分 3 種の `--verify` を含む）。`scripts/compare_with_csharp.sh` に追加
 - [ ] C# 版との比較を CI で自動化する（C# 版のリポジトリが private なので、読み取り用のトークンが要る）
 - [ ] C# 版の TODO.md の「実 API で確認」の結果を反映する（アプリケーションID 発行後）

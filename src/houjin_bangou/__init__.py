@@ -4,6 +4,19 @@ C# 版 HoujinBangou（https://github.com/k14a/HoujinBangou）の Python 移植�
 """
 
 from houjin_bangou.bulk_file import CsvEncoding, read_csv, read_file, read_xml
+from houjin_bangou.bulk_files import (
+    DIFF_RETENTION_DAYS,
+    BulkFileKind,
+    BulkFileName,
+    BulkFileVerification,
+    DiffCoverageResult,
+    check_diff_coverage,
+    diff_provided_dates,
+    get_holidays,
+    is_diff_provided_on,
+    is_holiday,
+    verify_bulk_file,
+)
 from houjin_bangou.changes import CorporationChange, group_changes
 from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, app_id_from_env
 from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory, get_category
@@ -17,6 +30,17 @@ from houjin_bangou.xml_parser import parse_response
 __version__ = "0.1.0"
 
 __all__ = [
+    "verify_bulk_file",
+    "is_holiday",
+    "is_diff_provided_on",
+    "get_holidays",
+    "diff_provided_dates",
+    "check_diff_coverage",
+    "DiffCoverageResult",
+    "BulkFileVerification",
+    "BulkFileName",
+    "BulkFileKind",
+    "DIFF_RETENTION_DAYS",
     "APP_ID_ENVIRONMENT_VARIABLE",
     "ATTRIBUTION",
     "CLOSE_CAUSE",
