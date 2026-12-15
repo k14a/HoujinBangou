@@ -51,17 +51,6 @@
 - [ ] 6. 実際の応答 XML を保存してテストデータに加え、パーサーとの差を直す
 - [ ] 確認が済んだら README の「仕様の推測・未確認事項」を更新する
 
-# TODO: CI がデフォルトブランチ `develop` への push で動かない（2026-12-15）
-
-## 背景
-
-- `.github/workflows/ci.yml` は `push: branches: [main]` になっているが、このリポジトリのデフォルトブランチは `develop`（`main` はまだない）。
-- PR では動くが、`develop` へのマージ後には動かない。
-
-## 対応内容
-
-- [ ] ブランチの運用（`develop` と `main` の役割）を決め、CI の `push` 対象を合わせる
-
 # 今後の候補（未着手・やるかは未定）
 
 - NuGet へ公開する（ライブラリ `HoujinBangou`、CLI `HoujinBangou.Cli`）。現時点ではリポジトリは private のまま
