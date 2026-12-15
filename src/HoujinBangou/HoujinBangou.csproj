@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>HoujinBangou</RootNamespace>
+    <PackageId>HoujinBangou</PackageId>
+    <Description>国税庁 法人番号システム Web-API (Ver.4) の .NET クライアント / .NET client for the Japanese Corporate Number (Houjin Bangou) Web-API.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="HoujinBangou.Tests" />
+  </ItemGroup>
+</Project>
