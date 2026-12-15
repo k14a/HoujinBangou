@@ -1,8 +1,7 @@
 namespace HoujinBangou;
 
 /// <summary>Web-API の応答 1 回分（応答 XML の <c>corporations</c> 要素）。</summary>
-public sealed record CorporationsResponse
-{
+public sealed record CorporationsResponse {
     /// <summary>最終更新年月日。</summary>
     public DateOnly? LastUpdateDate { get; init; }
     /// <summary>総件数（分割された全ファイル分）。</summary>
@@ -15,5 +14,5 @@ public sealed record CorporationsResponse
     public IReadOnlyList<Corporation> Corporations { get; init; } = [];
 
     /// <summary>まだ取得していない分割ファイルがあるかどうか。</summary>
-    public bool HasNextDivision => DivideNumber < DivideSize;
+    public bool HasNextDivision => this.DivideNumber < this.DivideSize;
 }

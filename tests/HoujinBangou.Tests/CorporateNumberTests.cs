@@ -1,7 +1,6 @@
 namespace HoujinBangou.Tests;
 
-public class CorporateNumberTests
-{
+public class CorporateNumberTests {
     [Theory]
     [InlineData("7000012050002")]
     [InlineData("1180301018771")]

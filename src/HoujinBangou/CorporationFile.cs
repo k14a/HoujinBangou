@@ -8,8 +8,7 @@ using System.Xml.Linq;
 namespace HoujinBangou;
 
 /// <summary>CSV の文字コードの指定方法。</summary>
-public enum CsvFileEncoding
-{
+public enum CsvFileEncoding {
     /// <summary>先頭を読んで UTF-8 か Shift_JIS かを判定する（既定）。</summary>
     Auto,
     /// <summary>UTF-8（Unicode 版。BOM の有無は問わない）。</summary>
@@ -19,8 +18,7 @@ public enum CsvFileEncoding
 }
 
 /// <summary><see cref="CorporationFile"/> の読み込みオプション。</summary>
-public sealed record CorporationFileOptions
-{
+public sealed record CorporationFileOptions {
     /// <summary>CSV の文字コード（既定: 自動判定）。XML は XML 宣言に従う。</summary>
     public CsvFileEncoding CsvEncoding { get; init; } = CsvFileEncoding.Auto;
 
@@ -36,15 +34,13 @@ public sealed record CorporationFileOptions
 /// zip のまま、または展開済みの CSV / XML を 1 件ずつ <see cref="Corporation"/> として返す。
 /// 項目と並びは Web-API Ver.4 と同じ（CSV はヘッダー行なしの 30 列、XML はヘッダー要素なし）。
 /// </summary>
-public static class CorporationFile
-{
+public static class CorporationFile {
     /// <summary>CSV 1 行の列数。</summary>
     public const int CsvColumnCount = 30;
 
     private const int DetectBytes = 64 * 1024;
 
-    private static readonly XmlReaderSettings XmlSettings = new()
-    {
+    private static readonly XmlReaderSettings XmlSettings = new() {
         DtdProcessing = DtdProcessing.Prohibit,
         XmlResolver = null,
         IgnoreComments = true,
@@ -55,10 +51,8 @@ public static class CorporationFile
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>Shift_JIS（コードページ 932）。</summary>
-    internal static Encoding ShiftJis
-    {
-        get
-        {
+    internal static Encoding ShiftJis {
+        get {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             return Encoding.GetEncoding(932);
         }
@@ -70,35 +64,34 @@ public static class CorporationFile
     /// </summary>
     public static async IAsyncEnumerable<Corporation> ReadAsync(
         string path, CorporationFileOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
+        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
         options ??= new CorporationFileOptions();
         var ext = Path.GetExtension(path).ToLowerInvariant();
-        switch (ext)
-        {
+        switch (ext) {
             case ".zip":
-                using (var zip = ZipFile.OpenRead(path))
-                {
+                using (var zip = ZipFile.OpenRead(path)) {
                     var entries = zip.Entries
                         .Where(e => GetKind(e.FullName) is not null)
                         .OrderBy(e => e.FullName, StringComparer.Ordinal)
                         .ToList();
-                    if (entries.Count == 0)
+                    if (entries.Count == 0) {
                         throw new FormatException($"zip の中に CSV / XML ファイルがありません: {path}");
-                    foreach (var entry in entries)
-                    {
+                    }
+
+                    foreach (var entry in entries) {
                         await using var s = entry.Open();
-                        await foreach (var c in ReadStreamAsync(s, entry.FullName, GetKind(entry.FullName)!.Value, options, cancellationToken).ConfigureAwait(false))
+                        await foreach (var c in ReadStreamAsync(s, entry.FullName, GetKind(entry.FullName)!.Value, options, cancellationToken).ConfigureAwait(false)) {
                             yield return c;
+                        }
                     }
                 }
                 break;
             case ".csv":
             case ".xml":
-                await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true))
-                {
-                    await foreach (var c in ReadStreamAsync(fs, Path.GetFileName(path), GetKind(path)!.Value, options, cancellationToken).ConfigureAwait(false))
+                await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true)) {
+                    await foreach (var c in ReadStreamAsync(fs, Path.GetFileName(path), GetKind(path)!.Value, options, cancellationToken).ConfigureAwait(false)) {
                         yield return c;
+                    }
                 }
                 break;
             default:
@@ -109,42 +102,37 @@ public static class CorporationFile
     /// <summary>CSV（ヘッダー行なし・30 列）をストリームから読む。</summary>
     public static async IAsyncEnumerable<Corporation> ReadCsvAsync(
         Stream stream, CsvFileEncoding encoding = CsvFileEncoding.Auto,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        await foreach (var c in ReadCsvCoreAsync(stream, "(stream)", encoding, null, cancellationToken).ConfigureAwait(false))
+        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
+        await foreach (var c in ReadCsvCoreAsync(stream, "(stream)", encoding, null, cancellationToken).ConfigureAwait(false)) {
             yield return c;
+        }
     }
 
     /// <summary>XML（ルート corporations の直下に corporation が並ぶ形式）をストリームから 1 件ずつ読む。</summary>
     public static async IAsyncEnumerable<Corporation> ReadXmlAsync(
-        Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
+        Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default) {
         using var reader = XmlReader.Create(stream, XmlSettings);
         await reader.MoveToContentAsync().ConfigureAwait(false);
-        if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "corporations")
+        if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "corporations") {
             throw new FormatException($"ルート要素が corporations ではありません: {reader.LocalName}");
-        if (reader.IsEmptyElement)
+        }
+
+        if (reader.IsEmptyElement) {
             yield break;
+        }
+
         await reader.ReadAsync().ConfigureAwait(false);
 
-        while (!reader.EOF)
-        {
+        while (!reader.EOF) {
             cancellationToken.ThrowIfCancellationRequested();
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "corporation")
-            {
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "corporation") {
                 var element = (XElement)await XNode.ReadFromAsync(reader, cancellationToken).ConfigureAwait(false);
                 yield return CorporationXmlParser.ParseCorporation(element);
-            }
-            else if (reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "corporations")
-            {
+            } else if (reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "corporations") {
                 yield break;
-            }
-            else if (reader.NodeType == XmlNodeType.Element)
-            {
+            } else if (reader.NodeType == XmlNodeType.Element) {
                 await reader.SkipAsync().ConfigureAwait(false); // Web-API 応答のヘッダー要素（lastUpdateDate など）
-            }
-            else
-            {
+            } else {
                 await reader.ReadAsync().ConfigureAwait(false);
             }
         }
@@ -152,8 +140,7 @@ public static class CorporationFile
 
     private enum FileKind { Csv, Xml }
 
-    private static FileKind? GetKind(string name) => Path.GetExtension(name).ToLowerInvariant() switch
-    {
+    private static FileKind? GetKind(string name) => Path.GetExtension(name).ToLowerInvariant() switch {
         ".csv" => FileKind.Csv,
         ".xml" => FileKind.Xml,
         _ => null,
@@ -167,13 +154,11 @@ public static class CorporationFile
 
     private static async IAsyncEnumerable<Corporation> ReadCsvCoreAsync(
         Stream stream, string name, CsvFileEncoding encoding, Action<string, bool>? resolved,
-        [EnumeratorCancellation] CancellationToken ct)
-    {
+        [EnumeratorCancellation] CancellationToken ct) {
         // 判定のために先頭を読んだ分も含めて読み直せるよう、読んだバイトを前に付け直す
         var head = new byte[DetectBytes];
         var headLength = await ReadAtLeastAsync(stream, head, ct).ConfigureAwait(false);
-        var isShiftJis = encoding switch
-        {
+        var isShiftJis = encoding switch {
             CsvFileEncoding.Utf8 => false,
             CsvFileEncoding.ShiftJis => true,
             _ => !LooksLikeUtf8(head.AsSpan(0, headLength), endOfStream: headLength < head.Length),
@@ -184,79 +169,85 @@ public static class CorporationFile
         using var reader = new StreamReader(combined, isShiftJis ? ShiftJis : new UTF8Encoding(false), detectEncodingFromByteOrderMarks: !isShiftJis, bufferSize: 1 << 16);
         var parser = new CsvLineParser(reader);
         var fields = new List<string?>(CsvColumnCount);
-        while (await parser.ReadRecordAsync(fields).ConfigureAwait(false))
-        {
+        while (await parser.ReadRecordAsync(fields).ConfigureAwait(false)) {
             ct.ThrowIfCancellationRequested();
-            if (fields.Count == 1 && string.IsNullOrEmpty(fields[0]))
+            if (fields.Count == 1 && string.IsNullOrEmpty(fields[0])) {
                 continue; // 空行
-            if (fields.Count != CsvColumnCount)
+            }
+
+            if (fields.Count != CsvColumnCount) {
                 throw new FormatException($"{name} の {parser.LineNumber} 行目の列数が {fields.Count} です（{CsvColumnCount} 列のはず）。");
+            }
+
             yield return FromFields(fields, name, parser.LineNumber);
         }
     }
 
-    private static async Task<int> ReadAtLeastAsync(Stream stream, byte[] buffer, CancellationToken ct)
-    {
+    private static async Task<int> ReadAtLeastAsync(Stream stream, byte[] buffer, CancellationToken ct) {
         var total = 0;
-        while (total < buffer.Length)
-        {
+        while (total < buffer.Length) {
             var n = await stream.ReadAsync(buffer.AsMemory(total), ct).ConfigureAwait(false);
-            if (n == 0) break;
+            if (n == 0) {
+                break;
+            }
+
             total += n;
         }
         return total;
     }
 
     /// <summary>UTF-8 として正しく読めるか。途中で切れた末尾の 1 文字は判定から外す。</summary>
-    internal static bool LooksLikeUtf8(ReadOnlySpan<byte> bytes, bool endOfStream)
-    {
-        if (!endOfStream)
-        {
+    internal static bool LooksLikeUtf8(ReadOnlySpan<byte> bytes, bool endOfStream) {
+        if (!endOfStream) {
             // 末尾の不完全な UTF-8 文字（最大 3 バイト）を切り捨てる
             var cut = bytes.Length;
-            for (var i = 1; i <= 3 && i <= bytes.Length; i++)
-            {
+            for (var i = 1; i <= 3 && i <= bytes.Length; i++) {
                 var b = bytes[^i];
-                if ((b & 0xC0) == 0x80) continue;      // 継続バイト
-                if ((b & 0x80) != 0) cut = bytes.Length - i; // 先頭バイト: ここから後ろを捨てる
+                if ((b & 0xC0) == 0x80) {
+                    continue;      // 継続バイト
+                }
+
+                if ((b & 0x80) != 0) {
+                    cut = bytes.Length - i; // 先頭バイト: ここから後ろを捨てる
+                }
+
                 break;
             }
             bytes = bytes[..cut];
         }
-        try
-        {
+        try {
             StrictUtf8.GetCharCount(bytes);
             return true;
-        }
-        catch (DecoderFallbackException)
-        {
+        } catch (DecoderFallbackException) {
             return false;
         }
     }
 
-    private static Corporation FromFields(List<string?> f, string name, long line)
-    {
+    private static Corporation FromFields(List<string?> f, string name, long line) {
         string? S(int i) => string.IsNullOrEmpty(f[i]) ? null : f[i];
         bool Flag(int i) => f[i] == "1";
-        DateOnly? D(int i)
-        {
+        DateOnly? D(int i) {
             var s = S(i);
-            if (s is null) return null;
+            if (s is null) {
+                return null;
+            }
+
             return DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
                 ? d
                 : throw new FormatException($"{name} の {line} 行目 {i + 1} 列目の日付形式が不正です: {s}");
         }
-        int I(int i)
-        {
+        int I(int i) {
             var s = S(i);
-            if (s is null) return 0;
+            if (s is null) {
+                return 0;
+            }
+
             return int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var v)
                 ? v
                 : throw new FormatException($"{name} の {line} 行目 {i + 1} 列目が数値ではありません: {s}");
         }
 
-        return new Corporation
-        {
+        return new Corporation {
             SequenceNumber = I(0),
             CorporateNumber = f[1] ?? "",
             Process = f[2] ?? "",
@@ -291,66 +282,63 @@ public static class CorporationFile
     }
 
     /// <summary>ダブルクォートで囲まれた項目（"" はエスケープ、改行を含んでもよい）に対応する CSV リーダー。</summary>
-    private sealed class CsvLineParser(TextReader reader)
-    {
+    private sealed class CsvLineParser(TextReader reader) {
         private readonly StringBuilder _field = new();
 
         public long LineNumber { get; private set; }
 
-        public async Task<bool> ReadRecordAsync(List<string?> fields)
-        {
+        public async Task<bool> ReadRecordAsync(List<string?> fields) {
             fields.Clear();
             var line = await reader.ReadLineAsync().ConfigureAwait(false);
-            if (line is null) return false;
-            LineNumber++;
-            var startLine = LineNumber;
+            if (line is null) {
+                return false;
+            }
+
+            this.LineNumber++;
+            var startLine = this.LineNumber;
 
             var pos = 0;
-            while (true)
-            {
-                _field.Clear();
-                if (pos < line.Length && line[pos] == '"')
-                {
+            while (true) {
+                this._field.Clear();
+                if (pos < line.Length && line[pos] == '"') {
                     pos++;
-                    while (true)
-                    {
+                    while (true) {
                         var q = line.IndexOf('"', pos);
-                        if (q < 0)
-                        {
+                        if (q < 0) {
                             // 項目の中の改行
-                            _field.Append(line, pos, line.Length - pos).Append('\n');
+                            this._field.Append(line, pos, line.Length - pos).Append('\n');
                             line = await reader.ReadLineAsync().ConfigureAwait(false)
                                 ?? throw new FormatException($"{startLine} 行目のダブルクォートが閉じていません。");
-                            LineNumber++;
+                            this.LineNumber++;
                             pos = 0;
                             continue;
                         }
-                        _field.Append(line, pos, q - pos);
-                        if (q + 1 < line.Length && line[q + 1] == '"')
-                        {
-                            _field.Append('"');
+                        this._field.Append(line, pos, q - pos);
+                        if (q + 1 < line.Length && line[q + 1] == '"') {
+                            this._field.Append('"');
                             pos = q + 2;
                             continue;
                         }
                         pos = q + 1;
                         break;
                     }
-                    fields.Add(_field.ToString());
-                    if (pos < line.Length && line[pos] != ',')
-                        throw new FormatException($"{LineNumber} 行目のダブルクォートの後ろに余分な文字があります。");
-                }
-                else
-                {
+                    fields.Add(this._field.ToString());
+                    if (pos < line.Length && line[pos] != ',') {
+                        throw new FormatException($"{this.LineNumber} 行目のダブルクォートの後ろに余分な文字があります。");
+                    }
+                } else {
                     var comma = line.IndexOf(',', pos);
                     var end = comma < 0 ? line.Length : comma;
                     fields.Add(line.Substring(pos, end - pos));
                     pos = end;
                 }
 
-                if (pos >= line.Length) return true;
+                if (pos >= line.Length) {
+                    return true;
+                }
+
                 pos++; // ','
-                if (pos == line.Length)
-                {
+                if (pos == line.Length) {
                     fields.Add("");
                     return true;
                 }
@@ -359,8 +347,7 @@ public static class CorporationFile
     }
 
     /// <summary>先に読んだバイト列のあとに、元のストリームの続きを返すストリーム。</summary>
-    private sealed class PrefixedStream(byte[] prefix, int prefixLength, Stream inner) : Stream
-    {
+    private sealed class PrefixedStream(byte[] prefix, int prefixLength, Stream inner) : Stream {
         private int _pos;
 
         public override bool CanRead => true;
@@ -373,27 +360,26 @@ public static class CorporationFile
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(byte[] buffer, int offset, int count) => this.Read(buffer.AsSpan(offset, count));
 
-        public override int Read(Span<byte> buffer)
-        {
-            if (_pos < prefixLength)
-            {
-                var n = Math.Min(buffer.Length, prefixLength - _pos);
-                prefix.AsSpan(_pos, n).CopyTo(buffer);
-                _pos += n;
+        public override int Read(Span<byte> buffer) {
+            if (this._pos < prefixLength) {
+                var n = Math.Min(buffer.Length, prefixLength - this._pos);
+                prefix.AsSpan(this._pos, n).CopyTo(buffer);
+                this._pos += n;
                 return n;
             }
             return inner.Read(buffer);
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            => this.ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            if (_pos < prefixLength)
-                return ValueTask.FromResult(Read(buffer.Span));
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+            if (this._pos < prefixLength) {
+                return ValueTask.FromResult(this.Read(buffer.Span));
+            }
+
             return inner.ReadAsync(buffer, cancellationToken);
         }
     }

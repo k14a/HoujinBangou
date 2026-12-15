@@ -7,8 +7,7 @@ namespace HoujinBangou;
 /// 差分ファイルでは、訂正があった法人の過去情報（<see cref="Corporation.Latest"/> が false の行）もまとめて入るため、
 /// 同じ法人番号が複数行出る。それを「最新の 1 行」と「過去の行」に分けて持つ。
 /// </summary>
-public sealed record CorporationChange
-{
+public sealed record CorporationChange {
     /// <summary>法人番号（13 桁）。</summary>
     public required string CorporateNumber { get; init; }
 
@@ -23,8 +22,7 @@ public sealed record CorporationChange
 }
 
 /// <summary>差分ファイルの行を法人ごとにまとめる。</summary>
-public static class CorporationChanges
-{
+public static class CorporationChanges {
     /// <summary>
     /// 行を法人ごとにまとめ、1 法人につき 1 つの <see cref="CorporationChange"/> を返す。データベースには依存しない。
     /// </summary>
@@ -37,69 +35,67 @@ public static class CorporationChanges
     /// </remarks>
     public static async IAsyncEnumerable<CorporationChange> GroupAsync(
         IAsyncEnumerable<Corporation> rows,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
+        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
         var grouper = new Grouper();
-        await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            if (grouper.Add(row) is { } change)
+        await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false)) {
+            if (grouper.Add(row) is { } change) {
                 yield return change;
+            }
         }
-        if (grouper.Finish() is { } last)
+        if (grouper.Finish() is { } last) {
             yield return last;
+        }
     }
 
     /// <inheritdoc cref="GroupAsync"/>
-    public static IEnumerable<CorporationChange> Group(IEnumerable<Corporation> rows)
-    {
+    public static IEnumerable<CorporationChange> Group(IEnumerable<Corporation> rows) {
         var grouper = new Grouper();
-        foreach (var row in rows)
-        {
-            if (grouper.Add(row) is { } change)
+        foreach (var row in rows) {
+            if (grouper.Add(row) is { } change) {
                 yield return change;
+            }
         }
-        if (grouper.Finish() is { } last)
+        if (grouper.Finish() is { } last) {
             yield return last;
+        }
     }
 
-    private sealed class Grouper
-    {
+    private sealed class Grouper {
         private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
         private readonly List<Corporation> _current = [];
 
         /// <summary>行を加える。法人が変わったら、それまでの法人をまとめて返す。</summary>
-        public CorporationChange? Add(Corporation row)
-        {
+        public CorporationChange? Add(Corporation row) {
             CorporationChange? done = null;
-            if (_current.Count > 0 && _current[0].CorporateNumber != row.CorporateNumber)
-                done = Finish();
-            if (_current.Count == 0 && !_seen.Add(row.CorporateNumber))
-            {
+            if (this._current.Count > 0 && this._current[0].CorporateNumber != row.CorporateNumber) {
+                done = this.Finish();
+            }
+
+            if (this._current.Count == 0 && !this._seen.Add(row.CorporateNumber)) {
                 throw new FormatException(
                     $"法人番号 {row.CorporateNumber} の行が離れた位置に出てきました（一連番号 {row.SequenceNumber}）。同じ法人の行は続けて並んでいる必要があります。");
             }
-            _current.Add(row);
+            this._current.Add(row);
             return done;
         }
 
-        public CorporationChange? Finish()
-        {
-            if (_current.Count == 0)
+        public CorporationChange? Finish() {
+            if (this._current.Count == 0) {
                 return null;
-            var latest = _current.Where(c => c.Latest).ToList();
-            if (latest.Count != 1)
-            {
-                throw new FormatException(
-                    $"法人番号 {_current[0].CorporateNumber} の最新情報（latest=1）の行が {latest.Count} 行あります。1 行である必要があります。");
             }
-            var change = new CorporationChange
-            {
-                CorporateNumber = _current[0].CorporateNumber,
+
+            var latest = this._current.Where(c => c.Latest).ToList();
+            if (latest.Count != 1) {
+                throw new FormatException(
+                    $"法人番号 {this._current[0].CorporateNumber} の最新情報（latest=1）の行が {latest.Count} 行あります。1 行である必要があります。");
+            }
+            var change = new CorporationChange {
+                CorporateNumber = this._current[0].CorporateNumber,
                 Latest = latest[0],
-                History = _current.Where(c => !c.Latest).ToArray(),
-                Rows = _current.ToArray(),
+                History = this._current.Where(c => !c.Latest).ToArray(),
+                Rows = this._current.ToArray(),
             };
-            _current.Clear();
+            this._current.Clear();
             return change;
         }
     }

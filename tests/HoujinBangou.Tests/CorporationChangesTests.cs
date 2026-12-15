@@ -1,27 +1,26 @@
 namespace HoujinBangou.Tests;
 
-public class CorporationChangesTests
-{
-    private static async Task<List<Corporation>> ReadDiffExcerptAsync()
-    {
+public class CorporationChangesTests {
+    private static async Task<List<Corporation>> ReadDiffExcerptAsync() {
         var list = new List<Corporation>();
-        await foreach (var c in CorporationFile.ReadAsync(TestData.Path("bulk/diff_utf8_excerpt.csv")))
+        await foreach (var c in CorporationFile.ReadAsync(TestData.Path("bulk/diff_utf8_excerpt.csv"))) {
             list.Add(c);
+        }
+
         return list;
     }
 
-    private static async Task<List<CorporationChange>> GroupAsync(IEnumerable<Corporation> rows)
-    {
+    private static async Task<List<CorporationChange>> GroupAsync(IEnumerable<Corporation> rows) {
         var list = new List<CorporationChange>();
-        await foreach (var c in CorporationChanges.GroupAsync(ToAsync(rows)))
+        await foreach (var c in CorporationChanges.GroupAsync(ToAsync(rows))) {
             list.Add(c);
+        }
+
         return list;
     }
 
-    private static async IAsyncEnumerable<Corporation> ToAsync(IEnumerable<Corporation> rows)
-    {
-        foreach (var r in rows)
-        {
+    private static async IAsyncEnumerable<Corporation> ToAsync(IEnumerable<Corporation> rows) {
+        foreach (var r in rows) {
             await Task.Yield();
             yield return r;
         }
@@ -31,8 +30,7 @@ public class CorporationChangesTests
         new() { SequenceNumber = seq, CorporateNumber = number, Latest = latest };
 
     [Fact]
-    public async Task Groups_diff_rows_by_corporation()
-    {
+    public async Task Groups_diff_rows_by_corporation() {
         var rows = await ReadDiffExcerptAsync();
 
         var changes = await GroupAsync(rows);
@@ -52,8 +50,7 @@ public class CorporationChangesTests
     }
 
     [Fact]
-    public async Task Sync_and_async_give_same_result()
-    {
+    public async Task Sync_and_async_give_same_result() {
         var rows = await ReadDiffExcerptAsync();
         var sync = CorporationChanges.Group(rows).ToList();
         var async = await GroupAsync(rows);
@@ -61,14 +58,12 @@ public class CorporationChangesTests
     }
 
     [Fact]
-    public async Task Empty_input_gives_nothing()
-    {
+    public async Task Empty_input_gives_nothing() {
         Assert.Empty(await GroupAsync([]));
     }
 
     [Fact]
-    public async Task Rows_of_same_corporation_apart_is_an_error()
-    {
+    public async Task Rows_of_same_corporation_apart_is_an_error() {
         var rows = new[] { Row(1, "1000000000001", true), Row(2, "1000000000002", true), Row(3, "1000000000001", true) };
         var ex = await Assert.ThrowsAsync<FormatException>(() => GroupAsync(rows));
         Assert.Contains("1000000000001", ex.Message);
@@ -78,8 +73,7 @@ public class CorporationChangesTests
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, true)]
-    public async Task Corporation_without_exactly_one_latest_row_is_an_error(bool first, bool second)
-    {
+    public async Task Corporation_without_exactly_one_latest_row_is_an_error(bool first, bool second) {
         var rows = new[] { Row(1, "1000000000001", first), Row(2, "1000000000001", second) };
         var ex = await Assert.ThrowsAsync<FormatException>(() => GroupAsync(rows));
         Assert.Contains("latest", ex.Message);

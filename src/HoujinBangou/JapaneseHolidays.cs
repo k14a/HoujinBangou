@@ -8,8 +8,7 @@ namespace HoujinBangou;
 /// 春分の日・秋分の日は天文計算による近似式で求める（正式には前年 2 月の官報で決まる）。
 /// 法律が改正された場合は、このクラスを直す必要がある。
 /// </remarks>
-public static class JapaneseHolidays
-{
+public static class JapaneseHolidays {
     /// <summary>計算できる最初の年。</summary>
     public const int MinYear = 2022;
 
@@ -20,13 +19,12 @@ public static class JapaneseHolidays
     public static bool IsHoliday(DateOnly date) => GetHolidays(date.Year).ContainsKey(date);
 
     /// <summary>指定した年の祝日・振替休日・国民の休日と、その名前。</summary>
-    public static IReadOnlyDictionary<DateOnly, string> GetHolidays(int year)
-    {
-        if (year is < MinYear or > MaxYear)
+    public static IReadOnlyDictionary<DateOnly, string> GetHolidays(int year) {
+        if (year is < MinYear or > MaxYear) {
             throw new ArgumentOutOfRangeException(nameof(year), year, $"祝日は {MinYear}〜{MaxYear} 年のみ計算できます。");
+        }
 
-        var holidays = new SortedDictionary<DateOnly, string>
-        {
+        var holidays = new SortedDictionary<DateOnly, string> {
             [new DateOnly(year, 1, 1)] = "元日",
             [NthMonday(year, 1, 2)] = "成人の日",
             [new DateOnly(year, 2, 11)] = "建国記念の日",
@@ -46,27 +44,27 @@ public static class JapaneseHolidays
         };
 
         // 国民の休日: 前日と翌日が祝日に挟まれた平日（9 月の敬老の日と秋分の日の間で起きる）
-        foreach (var date in holidays.Keys.ToList())
-        {
+        foreach (var date in holidays.Keys.ToList()) {
             var next = date.AddDays(1);
-            if (holidays.ContainsKey(date.AddDays(2)) && !holidays.ContainsKey(next) && next.DayOfWeek != DayOfWeek.Sunday)
+            if (holidays.ContainsKey(date.AddDays(2)) && !holidays.ContainsKey(next) && next.DayOfWeek != DayOfWeek.Sunday) {
                 holidays[next] = "国民の休日";
+            }
         }
 
         // 振替休日: 祝日が日曜日のとき、その後の最初の祝日でない日
-        foreach (var date in holidays.Keys.Where(d => d.DayOfWeek == DayOfWeek.Sunday).ToList())
-        {
+        foreach (var date in holidays.Keys.Where(d => d.DayOfWeek == DayOfWeek.Sunday).ToList()) {
             var substitute = date.AddDays(1);
-            while (holidays.ContainsKey(substitute))
+            while (holidays.ContainsKey(substitute)) {
                 substitute = substitute.AddDays(1);
+            }
+
             holidays[substitute] = "振替休日";
         }
 
         return holidays;
     }
 
-    private static DateOnly NthMonday(int year, int month, int n)
-    {
+    private static DateOnly NthMonday(int year, int month, int n) {
         var first = new DateOnly(year, month, 1);
         var offset = ((int)DayOfWeek.Monday - (int)first.DayOfWeek + 7) % 7;
         return first.AddDays(offset + 7 * (n - 1));

@@ -3,11 +3,9 @@ using HoujinBangou.Cli;
 
 namespace HoujinBangou.Tests;
 
-public class CliTests
-{
+public class CliTests {
     private static async Task<(int Exit, string Out, string Err)> Run(
-        string[] args, FakeHandler? handler = null, string? appId = "TESTAPPID0001")
-    {
+        string[] args, FakeHandler? handler = null, string? appId = "TESTAPPID0001") {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         var exit = await CliApp.RunAsync(
@@ -18,8 +16,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Convert_outputs_json_array()
-    {
+    public async Task Convert_outputs_json_array() {
         var (exit, output, _) = await Run(["convert", TestData.Path("num_two.xml")], appId: null);
 
         Assert.Equal(CliApp.ExitOk, exit);
@@ -34,8 +31,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Convert_outputs_csv_with_quoting()
-    {
+    public async Task Convert_outputs_csv_with_quoting() {
         var (exit, output, _) = await Run(["convert", TestData.Path("num_two.xml"), "--format", "csv"], appId: null);
 
         Assert.Equal(CliApp.ExitOk, exit);
@@ -49,23 +45,20 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Empty_result_is_empty_json_array()
-    {
+    public async Task Empty_result_is_empty_json_array() {
         var (_, output, _) = await Run(["convert", TestData.Path("empty.xml")], appId: null);
         Assert.Equal(0, JsonDocument.Parse(output).RootElement.GetArrayLength());
     }
 
     [Fact]
-    public async Task Missing_app_id_returns_exit_code_3()
-    {
+    public async Task Missing_app_id_returns_exit_code_3() {
         var (exit, _, err) = await Run(["num", "7000012050002"], appId: null);
         Assert.Equal(CliApp.ExitNoAppId, exit);
         Assert.Contains("HOUJIN_BANGOU_APP_ID", err);
     }
 
     [Fact]
-    public async Task Num_splits_more_than_ten_numbers()
-    {
+    public async Task Num_splits_more_than_ten_numbers() {
         var handler = new FakeHandler().RespondXml("empty.xml").RespondXml("empty.xml");
         var numbers = Enumerable.Repeat("7000012050002", 12).ToArray();
 
@@ -78,8 +71,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Num_warns_on_bad_check_digit()
-    {
+    public async Task Num_warns_on_bad_check_digit() {
         var handler = new FakeHandler().RespondXml("empty.xml");
         var (exit, _, err) = await Run(["num", "8000012050002"], handler);
         Assert.Equal(CliApp.ExitOk, exit);
@@ -87,8 +79,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Diff_without_all_warns_about_remaining_divisions()
-    {
+    public async Task Diff_without_all_warns_about_remaining_divisions() {
         var handler = new FakeHandler().RespondXml("diff_page1.xml");
         var (exit, output, err) = await Run(["diff", "--from", "2026-12-01", "--to", "2026-12-01"], handler);
 
@@ -98,8 +89,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Diff_all_fetches_every_division()
-    {
+    public async Task Diff_all_fetches_every_division() {
         var handler = new FakeHandler().RespondXml("diff_page1.xml").RespondXml("diff_page2.xml");
         var (exit, output, _) = await Run(
             ["diff", "--from", "2026-12-01", "--to", "2026-12-01", "--all", "--interval", "0", "-f", "csv"], handler);
@@ -109,8 +99,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Name_maps_options_to_query()
-    {
+    public async Task Name_maps_options_to_query() {
         var handler = new FakeHandler().RespondXml("empty.xml");
         var (exit, _, _) = await Run(
             ["name", "サンプル", "--mode", "partial", "--target", "exact", "--kind", "03", "--exclude-closed", "--history"], handler);
@@ -135,16 +124,14 @@ public class CliTests
     [InlineData("name", "a", "--unknown", "x")]
     [InlineData("name", "a", "--all", "--divide", "2")]
     [InlineData("bogus")]
-    public async Task Usage_errors_return_exit_code_2(params string[] args)
-    {
+    public async Task Usage_errors_return_exit_code_2(params string[] args) {
         var (exit, _, err) = await Run(args, new FakeHandler());
         Assert.Equal(CliApp.ExitUsage, exit);
         Assert.Contains("エラー", err);
     }
 
     [Fact]
-    public async Task Api_error_returns_exit_code_1_without_app_id()
-    {
+    public async Task Api_error_returns_exit_code_1_without_app_id() {
         var handler = new FakeHandler().Respond(System.Net.HttpStatusCode.NotFound, []);
         var (exit, _, err) = await Run(["num", "7000012050002"], handler, appId: "SECRETAPPID99");
 
@@ -154,19 +141,15 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Output_file_with_bom()
-    {
+    public async Task Output_file_with_bom() {
         var path = Path.Combine(Path.GetTempPath(), $"houjin-test-{Guid.NewGuid():N}.csv");
-        try
-        {
+        try {
             var (exit, stdout, _) = await Run(["convert", TestData.Path("empty.xml"), "-f", "csv", "-o", path, "--bom"], appId: null);
             Assert.Equal(CliApp.ExitOk, exit);
             Assert.Equal("", stdout);
             var bytes = await File.ReadAllBytesAsync(path);
             Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
-        }
-        finally
-        {
+        } finally {
             File.Delete(path);
         }
     }
@@ -175,8 +158,7 @@ public class CliTests
         => JsonDocument.Parse(json).RootElement.EnumerateArray().Select(e => e.GetProperty("corporateNumber").GetString()!).ToList();
 
     [Fact]
-    public async Task File_reads_bulk_csv_without_app_id()
-    {
+    public async Task File_reads_bulk_csv_without_app_id() {
         var (exit, output, err) = await Run(["file", TestData.Path("bulk/saitama_all_utf8_head.csv")], appId: null);
 
         Assert.Equal(CliApp.ExitOk, exit);
@@ -185,8 +167,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task File_filters_by_kind_address_and_name()
-    {
+    public async Task File_filters_by_kind_address_and_name() {
         var csv = TestData.Path("bulk/saitama_all_utf8_head.csv");
 
         var (_, byKind, _) = await Run(["file", csv, "--kind", "02"], appId: null);
@@ -203,8 +184,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task File_warns_when_reading_shift_jis()
-    {
+    public async Task File_warns_when_reading_shift_jis() {
         var (exit, output, err) = await Run(["file", TestData.Path("bulk/saitama_all_sjis_head.csv"), "-f", "csv"], appId: null);
 
         Assert.Equal(CliApp.ExitOk, exit);
@@ -213,8 +193,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task File_reads_multiple_files_in_order()
-    {
+    public async Task File_reads_multiple_files_in_order() {
         var xml = TestData.Path("bulk/saitama_all_xml_head.xml");
         var csv = TestData.Path("bulk/saitama_all_utf8_head.csv");
         var (exit, output, _) = await Run(["file", xml, csv], appId: null);
@@ -224,8 +203,7 @@ public class CliTests
     }
 
     [Fact]
-    public async Task File_latest_only_drops_history_rows_of_diff_file()
-    {
+    public async Task File_latest_only_drops_history_rows_of_diff_file() {
         var csv = TestData.Path("bulk/diff_utf8_excerpt.csv");
 
         var (_, all, _) = await Run(["file", csv], appId: null);
@@ -244,15 +222,13 @@ public class CliTests
     [InlineData("--address", "123")]
     [InlineData("--kind", "05")]
     [InlineData("--encoding", "euc")]
-    public async Task File_rejects_bad_options(string option, string value)
-    {
+    public async Task File_rejects_bad_options(string option, string value) {
         var (exit, _, _) = await Run(["file", TestData.Path("bulk/saitama_all_utf8_head.csv"), option, value], appId: null);
         Assert.Equal(CliApp.ExitUsage, exit);
     }
 
     [Fact]
-    public async Task File_missing_file_is_usage_error()
-    {
+    public async Task File_missing_file_is_usage_error() {
         var (exit, _, err) = await Run(["file", "no-such-file.zip"], appId: null);
         Assert.Equal(CliApp.ExitUsage, exit);
         Assert.Contains("no-such-file.zip", err);

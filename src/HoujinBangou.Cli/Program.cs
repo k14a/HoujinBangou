@@ -3,8 +3,7 @@ using HoujinBangou.Cli;
 
 Console.OutputEncoding = new UTF8Encoding(false);
 using var cts = new CancellationTokenSource();
-Console.CancelKeyPress += (_, e) =>
-{
+Console.CancelKeyPress += (_, e) => {
     e.Cancel = true;
     cts.Cancel();
 };
