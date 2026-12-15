@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Authors>k14a</Authors>
+    <RepositoryUrl>https://github.com/k14a/HoujinBangou</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/k14a/HoujinBangou</PackageProjectUrl>
+    <PackageTags>houjin-bangou;corporate-number;法人番号;nta;japan</PackageTags>
+    <Version>0.1.0</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Copyright>Copyright (c) 2026 k14a</Copyright>
+  </PropertyGroup>
+</Project>

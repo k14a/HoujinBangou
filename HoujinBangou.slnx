@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HoujinBangou.Cli/HoujinBangou.Cli.csproj" />
+    <Project Path="src/HoujinBangou/HoujinBangou.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HoujinBangou.Tests/HoujinBangou.Tests.csproj" />
+  </Folder>
+</Solution>

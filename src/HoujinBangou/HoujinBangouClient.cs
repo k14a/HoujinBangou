@@ -1,0 +1,260 @@
+using System.Globalization;
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace HoujinBangou;
+
+/// <summary>
+/// 国税庁 法人番号システム Web-API (Ver.4) のクライアント。応答は XML (type=12) で受け取る。
+/// </summary>
+public sealed class HoujinBangouClient : IDisposable
+{
+    /// <summary>一度に指定できる法人番号の最大件数。</summary>
+    public const int MaxNumbersPerRequest = 10;
+
+    /// <summary>一度に指定できる法人種別の最大件数。</summary>
+    public const int MaxKinds = 4;
+
+    /// <summary>
+    /// 利用規約第6条で表示が求められる取得元明示の文言。
+    /// このライブラリを使ったサービスを公開する場合は、サービス内の適宜の場所に表示すること。
+    /// （文言は2026-09-24施行の利用規約の要約から転記。原本で一字一句の確認が必要）
+    /// </summary>
+    public const string Attribution =
+        "このサービスは、国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、サービスの内容は国税庁によって保証されたものではない";
+
+    private const string XmlResponseType = "12";
+
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttpClient;
+    private readonly HoujinBangouClientOptions _options;
+
+    /// <summary>既存の <see cref="HttpClient"/> を使うクライアントを作る（破棄は呼び出し側の責任）。</summary>
+    public HoujinBangouClient(HttpClient httpClient, HoujinBangouClientOptions options)
+    {
+        _http = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        if (string.IsNullOrWhiteSpace(options.ApplicationId))
+            throw new ArgumentException("アプリケーションIDが空です。", nameof(options));
+    }
+
+    /// <summary>内部で <see cref="HttpClient"/> を作るクライアントを作る。</summary>
+    public HoujinBangouClient(HoujinBangouClientOptions options)
+        : this(new HttpClient(), options)
+    {
+        _ownsHttpClient = true;
+    }
+
+    /// <summary>法人番号を指定して取得する（/num）。最大 10 件。</summary>
+    /// <param name="corporateNumbers">13 桁の法人番号。</param>
+    /// <param name="includeHistory">変更履歴を含めるか（history=1）。</param>
+    /// <param name="cancellationToken">キャンセル。</param>
+    public Task<CorporationsResponse> GetByNumberAsync(
+        IEnumerable<string> corporateNumbers,
+        bool includeHistory = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(corporateNumbers);
+        var numbers = corporateNumbers.Select(n => n?.Trim() ?? "").ToList();
+        if (numbers.Count == 0)
+            throw new ArgumentException("法人番号を 1 件以上指定してください。", nameof(corporateNumbers));
+        if (numbers.Count > MaxNumbersPerRequest)
+            throw new ArgumentException($"法人番号は {MaxNumbersPerRequest} 件以内で指定してください。", nameof(corporateNumbers));
+        foreach (var n in numbers)
+        {
+            if (n.Length != 13 || !n.All(char.IsAsciiDigit))
+                throw new ArgumentException($"法人番号は 13 桁の半角数字で指定してください: {n}", nameof(corporateNumbers));
+        }
+
+        var query = new QueryBuilder()
+            .Add("number", string.Join(",", numbers))
+            .Add("history", includeHistory ? "1" : "0");
+        return SendAsync("num", query, cancellationToken);
+    }
+
+    /// <summary>法人番号を 1 件指定して取得する（/num）。</summary>
+    public Task<CorporationsResponse> GetByNumberAsync(
+        string corporateNumber,
+        bool includeHistory = false,
+        CancellationToken cancellationToken = default)
+        => GetByNumberAsync([corporateNumber], includeHistory, cancellationToken);
+
+    /// <summary>取得期間を指定して取得する（/diff）。分割ファイルのうち <see cref="DiffQuery.Divide"/> 番目だけを返す。</summary>
+    public Task<CorporationsResponse> GetDiffAsync(DiffQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.From > query.To)
+            throw new ArgumentException("取得期間開始日は終了日以前を指定してください。", nameof(query));
+        ValidateDivide(query.Divide, nameof(query));
+
+        var q = new QueryBuilder()
+            .Add("from", FormatDate(query.From))
+            .Add("to", FormatDate(query.To))
+            .AddIfNotEmpty("address", query.Address)
+            .AddIfNotEmpty("kind", FormatKinds(query.Kinds, nameof(query)))
+            .Add("divide", query.Divide.ToString(CultureInfo.InvariantCulture));
+        return SendAsync("diff", q, cancellationToken);
+    }
+
+    /// <summary>法人名を指定して検索する（/name）。分割ファイルのうち <see cref="NameQuery.Divide"/> 番目だけを返す。</summary>
+    public Task<CorporationsResponse> SearchByNameAsync(NameQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (string.IsNullOrWhiteSpace(query.Name))
+            throw new ArgumentException("商号又は名称を指定してください。", nameof(query));
+        if (query.AssignedFrom is { } f && query.AssignedTo is { } t && f > t)
+            throw new ArgumentException("法人番号指定年月日の開始日は終了日以前を指定してください。", nameof(query));
+        ValidateDivide(query.Divide, nameof(query));
+
+        var q = new QueryBuilder()
+            .Add("name", query.Name)
+            .AddIfNotEmpty("mode", query.Mode is { } m ? ((int)m).ToString(CultureInfo.InvariantCulture) : null)
+            .AddIfNotEmpty("target", query.Target is { } tg ? ((int)tg).ToString(CultureInfo.InvariantCulture) : null)
+            .AddIfNotEmpty("address", query.Address)
+            .AddIfNotEmpty("kind", FormatKinds(query.Kinds, nameof(query)))
+            .AddIfNotEmpty("change", query.IncludeHistory is { } h ? (h ? "1" : "0") : null)
+            .AddIfNotEmpty("close", query.IncludeClosed is { } c ? (c ? "1" : "0") : null)
+            .AddIfNotEmpty("from", query.AssignedFrom is { } af ? FormatDate(af) : null)
+            .AddIfNotEmpty("to", query.AssignedTo is { } at ? FormatDate(at) : null)
+            .Add("divide", query.Divide.ToString(CultureInfo.InvariantCulture));
+        return SendAsync("name", q, cancellationToken);
+    }
+
+    /// <summary>取得期間指定の結果を、分割ファイルを順に取得しながらすべて列挙する。</summary>
+    public IAsyncEnumerable<Corporation> GetAllDiffAsync(DiffQuery query, CancellationToken cancellationToken = default)
+        => EnumerateAllAsync(query.Divide, d => GetDiffAsync(query with { Divide = d }, cancellationToken), cancellationToken);
+
+    /// <summary>法人名指定の結果を、分割ファイルを順に取得しながらすべて列挙する。</summary>
+    public IAsyncEnumerable<Corporation> SearchAllByNameAsync(NameQuery query, CancellationToken cancellationToken = default)
+        => EnumerateAllAsync(query.Divide, d => SearchByNameAsync(query with { Divide = d }, cancellationToken), cancellationToken);
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_ownsHttpClient) _http.Dispose();
+    }
+
+    private async IAsyncEnumerable<Corporation> EnumerateAllAsync(
+        int startDivide,
+        Func<int, Task<CorporationsResponse>> fetch,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var divide = startDivide;
+        while (true)
+        {
+            var response = await fetch(divide).ConfigureAwait(false);
+            foreach (var c in response.Corporations)
+                yield return c;
+            if (!response.HasNextDivision)
+                yield break;
+            divide = response.DivideNumber + 1;
+            if (_options.DivisionRequestInterval > TimeSpan.Zero)
+                await Task.Delay(_options.DivisionRequestInterval, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<CorporationsResponse> SendAsync(string endpoint, QueryBuilder query, CancellationToken cancellationToken)
+    {
+        var uri = BuildUri(endpoint, query);
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken).ConfigureAwait(false);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await CorporationXmlParser.ParseAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal Uri BuildUri(string endpoint, QueryBuilder query)
+    {
+        var full = new QueryBuilder()
+            .Add("id", _options.ApplicationId)
+            .AddRange(query)
+            .Add("type", XmlResponseType);
+        var path = $"{_options.ApiVersion.ToString(CultureInfo.InvariantCulture)}/{endpoint}?{full}";
+        return new Uri(_options.BaseAddress, path);
+    }
+
+    /// <summary>
+    /// エラー応答を例外にする。仕様書には「エラーコード及びエラーメッセージを CSV 形式で返す」とあるだけなので、
+    /// 本文が「コード,メッセージ」の形であると推測して解析し、合わなければ本文をそのままメッセージにする。
+    /// 文字コードは UTF-8 を試し、不正なバイト列なら Shift_JIS とみなす（推測）。
+    /// </summary>
+    internal static async Task<HoujinBangouApiException> CreateApiExceptionAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var body = DecodeErrorBody(bytes).Trim();
+        var (code, message) = ParseErrorBody(body);
+        return new HoujinBangouApiException(response.StatusCode, code, message);
+    }
+
+    internal static (string? Code, string? Message) ParseErrorBody(string body)
+    {
+        if (body.Length == 0) return (null, null);
+        var firstLine = body.Split('\n', 2)[0].Trim().TrimEnd('\r');
+        var comma = firstLine.IndexOf(',');
+        if (comma > 0)
+        {
+            var code = firstLine[..comma].Trim().Trim('"');
+            if (code.Length is >= 3 and <= 4 && code.All(char.IsAsciiDigit))
+                return (code, firstLine[(comma + 1)..].Trim().Trim('"'));
+        }
+        // HTML のエラーページ等は長すぎるので切り詰める
+        return (null, body.Length > 200 ? body[..200] + "…" : body);
+    }
+
+    private static string DecodeErrorBody(byte[] bytes)
+    {
+        try
+        {
+            return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            var sjis = CodePagesEncodingProvider.Instance.GetEncoding(932);
+            return sjis is null ? Encoding.UTF8.GetString(bytes) : sjis.GetString(bytes);
+        }
+    }
+
+    private static void ValidateDivide(int divide, string paramName)
+    {
+        if (divide < 1)
+            throw new ArgumentException("分割番号は 1 以上を指定してください。", paramName);
+    }
+
+    private static string? FormatKinds(IReadOnlyCollection<CorporationCategory>? kinds, string paramName)
+    {
+        if (kinds is null || kinds.Count == 0) return null;
+        if (kinds.Count > MaxKinds)
+            throw new ArgumentException($"法人種別は {MaxKinds} 件以内で指定してください。", paramName);
+        return string.Join(",", kinds.Select(k => ((int)k).ToString("00", CultureInfo.InvariantCulture)));
+    }
+
+    private static string FormatDate(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}
+
+/// <summary>クエリ文字列を組み立てる（値は UTF-8 で URL エンコード）。</summary>
+internal sealed class QueryBuilder
+{
+    private readonly List<KeyValuePair<string, string>> _items = [];
+
+    public QueryBuilder Add(string key, string value)
+    {
+        _items.Add(new(key, value));
+        return this;
+    }
+
+    public QueryBuilder AddIfNotEmpty(string key, string? value)
+        => string.IsNullOrEmpty(value) ? this : Add(key, value);
+
+    public QueryBuilder AddRange(QueryBuilder other)
+    {
+        _items.AddRange(other._items);
+        return this;
+    }
+
+    public override string ToString()
+        => string.Join("&", _items.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
+}

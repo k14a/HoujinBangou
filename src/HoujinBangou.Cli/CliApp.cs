@@ -1,0 +1,380 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+
+namespace HoujinBangou.Cli;
+
+/// <summary>houjin コマンドの本体。</summary>
+internal static class CliApp
+{
+    public const int ExitOk = 0;
+    public const int ExitError = 1;
+    public const int ExitUsage = 2;
+    public const int ExitNoAppId = 3;
+
+    /// <summary>分割ファイルを続けて取得するときの既定の間隔（ミリ秒）。アクセス制限を避けるため控えめにする。</summary>
+    public const int DefaultIntervalMs = 1000;
+
+    private static readonly HashSet<string> Flags =
+    [
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "-h", "--help", "--version",
+    ];
+
+    public const string Usage = """
+        houjin - 国税庁 法人番号システム Web-API (Ver.4) の結果を JSON / CSV で出力します。
+
+        使い方:
+          houjin num <法人番号>... [--history]
+          houjin diff --from <YYYY-MM-DD> --to <YYYY-MM-DD> [--address <コード>] [--kind <01..04,...>] [--all | --divide <n>]
+          houjin name <商号又は名称> [--mode prefix|partial] [--target fuzzy|exact|english]
+                      [--address <コード>] [--kind <01..04,...>] [--history] [--exclude-closed]
+                      [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all | --divide <n>]
+          houjin convert <応答XMLファイル>     (API を呼ばずに XML を変換)
+
+        共通オプション:
+          -f, --format json|csv   出力形式（既定: json）
+          -o, --output <path>     ファイルに出力（既定: 標準出力。UTF-8）
+              --bom               UTF-8 の BOM を付ける（Excel で CSV を開く場合など）
+              --interval <ms>     --all で分割ファイルを取得する間隔（既定: 1000）
+          -h, --help              このヘルプを表示
+              --version           バージョンを表示
+
+        num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。
+        diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
+        --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
+
+        アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
+
+        出典: このツールは国税庁法人番号システム Web-API 機能を利用して情報を取得します。
+              取得した情報の内容は国税庁によって保証されたものではありません。
+        """;
+
+    public static async Task<int> RunAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        Func<string, string?> getEnvironmentVariable,
+        Func<HoujinBangouClientOptions, HoujinBangouClient>? clientFactory = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+            {
+                await stdout.WriteLineAsync(Usage);
+                return args.Length == 0 ? ExitUsage : ExitOk;
+            }
+            if (args[0] == "--version")
+            {
+                await stdout.WriteLineAsync(GetVersion());
+                return ExitOk;
+            }
+
+            var command = args[0];
+            var parsed = ParsedArgs.Parse(args.Skip(1), Flags);
+            if (parsed.Has("-h", "--help"))
+            {
+                await stdout.WriteLineAsync(Usage);
+                return ExitOk;
+            }
+
+            var format = ParseFormat(parsed.Get("-f", "--format"));
+            var outputPath = parsed.Get("-o", "--output");
+            var bom = parsed.Has("--bom");
+            var intervalMs = ParseInt(parsed.Get("--interval"), "--interval", DefaultIntervalMs, min: 0);
+
+            IAsyncEnumerable<Corporation> items;
+            HoujinBangouClient? client = null;
+            var warnings = new List<string>();
+
+            if (command == "convert")
+            {
+                var file = SinglePositional(parsed, "XML ファイル");
+                parsed.EnsureAllConsumed();
+                await using var fs = File.OpenRead(file);
+                var response = await CorporationXmlParser.ParseAsync(fs, cancellationToken);
+                if (response.HasNextDivision)
+                    warnings.Add($"このファイルは分割 {response.DivideNumber}/{response.DivideSize} です（全 {response.Count} 件）。");
+                items = response.Corporations.ToAsyncEnumerable();
+            }
+            else
+            {
+                Func<HoujinBangouClient> createClient = () =>
+                {
+                    var appId = getEnvironmentVariable(HoujinBangouClientOptions.DefaultEnvironmentVariable);
+                    if (string.IsNullOrWhiteSpace(appId))
+                        throw new MissingAppIdException();
+                    var options = new HoujinBangouClientOptions
+                    {
+                        ApplicationId = appId.Trim(),
+                        DivisionRequestInterval = TimeSpan.FromMilliseconds(intervalMs),
+                    };
+                    return clientFactory?.Invoke(options) ?? new HoujinBangouClient(options);
+                };
+
+                items = command switch
+                {
+                    "num" => BuildNum(parsed, createClient, warnings, intervalMs, out client, cancellationToken),
+                    "diff" => BuildDiff(parsed, createClient, warnings, out client, cancellationToken),
+                    "name" => BuildName(parsed, createClient, warnings, out client, cancellationToken),
+                    _ => throw new UsageException($"不明なコマンドです: {command}"),
+                };
+            }
+
+            using (client)
+            {
+                await using var writer = OpenWriter(outputPath, stdout, bom);
+                await OutputWriters.WriteAsync(items, format, writer, cancellationToken);
+            }
+
+            foreach (var w in warnings)
+                await stderr.WriteLineAsync($"注意: {w}");
+            return ExitOk;
+        }
+        catch (UsageException ex)
+        {
+            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            await stderr.WriteLineAsync("使い方は houjin --help を参照してください。");
+            return ExitUsage;
+        }
+        catch (MissingAppIdException)
+        {
+            await stderr.WriteLineAsync($"エラー: 環境変数 {HoujinBangouClientOptions.DefaultEnvironmentVariable} にアプリケーションIDを設定してください。");
+            return ExitNoAppId;
+        }
+        catch (HoujinBangouApiException ex)
+        {
+            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            return ExitError;
+        }
+        catch (ArgumentException ex)
+        {
+            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            return ExitUsage;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or FormatException or System.Xml.XmlException)
+        {
+            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            return ExitError;
+        }
+        catch (OperationCanceledException)
+        {
+            await stderr.WriteLineAsync("中断しました。");
+            return ExitError;
+        }
+    }
+
+    private static IAsyncEnumerable<Corporation> BuildNum(
+        ParsedArgs parsed, Func<HoujinBangouClient> createClient, List<string> warnings, int intervalMs,
+        out HoujinBangouClient? client, CancellationToken ct)
+    {
+        var numbers = parsed.Positionals
+            .SelectMany(p => p.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToList();
+        if (numbers.Count == 0)
+            throw new UsageException("法人番号を指定してください。");
+        foreach (var n in numbers)
+        {
+            if (n.Length != 13 || !n.All(char.IsAsciiDigit))
+                throw new UsageException($"法人番号は 13 桁の半角数字で指定してください: {n}");
+            if (!CorporateNumber.IsValid(n))
+                warnings.Add($"{n} はチェックデジットが一致しません（存在しない番号の可能性があります）。");
+        }
+        var history = parsed.Has("--history");
+        parsed.EnsureAllConsumed();
+
+        var c = createClient();
+        client = c;
+        return FetchNumbers(c, numbers, history, intervalMs, ct);
+    }
+
+    private static async IAsyncEnumerable<Corporation> FetchNumbers(
+        HoujinBangouClient client, List<string> numbers, bool history, int intervalMs,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        for (var i = 0; i < numbers.Count; i += HoujinBangouClient.MaxNumbersPerRequest)
+        {
+            if (i > 0 && intervalMs > 0)
+                await Task.Delay(intervalMs, ct);
+            var batch = numbers.Skip(i).Take(HoujinBangouClient.MaxNumbersPerRequest);
+            var response = await client.GetByNumberAsync(batch, history, ct);
+            foreach (var corp in response.Corporations)
+                yield return corp;
+        }
+    }
+
+    private static IAsyncEnumerable<Corporation> BuildDiff(
+        ParsedArgs parsed, Func<HoujinBangouClient> createClient, List<string> warnings,
+        out HoujinBangouClient? client, CancellationToken ct)
+    {
+        if (parsed.Positionals.Count > 0)
+            throw new UsageException($"余分な引数があります: {string.Join(" ", parsed.Positionals)}");
+        var query = new DiffQuery
+        {
+            From = ParseDate(parsed.Get("--from"), "--from") ?? throw new UsageException("--from を指定してください。"),
+            To = ParseDate(parsed.Get("--to"), "--to") ?? throw new UsageException("--to を指定してください。"),
+            Address = parsed.Get("--address"),
+            Kinds = ParseKinds(parsed.Get("--kind")),
+        };
+        var (all, divide) = ParsePaging(parsed);
+        parsed.EnsureAllConsumed();
+
+        var c = createClient();
+        client = c;
+        return all
+            ? c.GetAllDiffAsync(query, ct)
+            : SinglePage(() => c.GetDiffAsync(query with { Divide = divide }, ct), warnings);
+    }
+
+    private static IAsyncEnumerable<Corporation> BuildName(
+        ParsedArgs parsed, Func<HoujinBangouClient> createClient, List<string> warnings,
+        out HoujinBangouClient? client, CancellationToken ct)
+    {
+        var name = SinglePositional(parsed, "商号又は名称");
+        if (parsed.Has("--exclude-closed") && parsed.Has("--include-closed"))
+            throw new UsageException("--exclude-closed と --include-closed は同時に指定できません。");
+
+        var query = new NameQuery
+        {
+            Name = name,
+            Mode = parsed.Get("--mode") switch
+            {
+                null => null,
+                "prefix" or "1" => NameSearchMode.Prefix,
+                "partial" or "2" => NameSearchMode.Partial,
+                var v => throw new UsageException($"--mode は prefix か partial を指定してください: {v}"),
+            },
+            Target = parsed.Get("--target") switch
+            {
+                null => null,
+                "fuzzy" or "1" => NameSearchTarget.Fuzzy,
+                "exact" or "2" => NameSearchTarget.Exact,
+                "english" or "3" => NameSearchTarget.English,
+                var v => throw new UsageException($"--target は fuzzy, exact, english のいずれかを指定してください: {v}"),
+            },
+            Address = parsed.Get("--address"),
+            Kinds = ParseKinds(parsed.Get("--kind")),
+            IncludeHistory = parsed.Has("--history") ? true : null,
+            IncludeClosed = parsed.Has("--exclude-closed") ? false : parsed.Has("--include-closed") ? true : null,
+            AssignedFrom = ParseDate(parsed.Get("--from"), "--from"),
+            AssignedTo = ParseDate(parsed.Get("--to"), "--to"),
+        };
+        var (all, divide) = ParsePaging(parsed);
+        parsed.EnsureAllConsumed();
+
+        var c = createClient();
+        client = c;
+        return all
+            ? c.SearchAllByNameAsync(query, ct)
+            : SinglePage(() => c.SearchByNameAsync(query with { Divide = divide }, ct), warnings);
+    }
+
+    private static async IAsyncEnumerable<Corporation> SinglePage(Func<Task<CorporationsResponse>> fetch, List<string> warnings)
+    {
+        var response = await fetch();
+        if (response.HasNextDivision)
+            warnings.Add($"結果は全 {response.Count} 件で、{response.DivideSize} 分割のうち {response.DivideNumber} 番目だけを出力しました。全件は --all を指定してください。");
+        foreach (var c in response.Corporations)
+            yield return c;
+    }
+
+    private static (bool All, int Divide) ParsePaging(ParsedArgs parsed)
+    {
+        var all = parsed.Has("--all");
+        var divideText = parsed.Get("--divide");
+        if (all && divideText is not null)
+            throw new UsageException("--all と --divide は同時に指定できません。");
+        return (all, ParseInt(divideText, "--divide", 1, min: 1));
+    }
+
+    private static string SinglePositional(ParsedArgs parsed, string what)
+    {
+        return parsed.Positionals.Count switch
+        {
+            1 => parsed.Positionals[0],
+            0 => throw new UsageException($"{what}を指定してください。"),
+            _ => throw new UsageException($"{what}は 1 つだけ指定してください（空白を含む場合は引用符で囲んでください）。"),
+        };
+    }
+
+    private static OutputFormat ParseFormat(string? s) => s?.ToLowerInvariant() switch
+    {
+        null or "json" => OutputFormat.Json,
+        "csv" => OutputFormat.Csv,
+        _ => throw new UsageException($"--format は json か csv を指定してください: {s}"),
+    };
+
+    private static int ParseInt(string? s, string name, int defaultValue, int min)
+    {
+        if (s is null) return defaultValue;
+        if (!int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var v) || v < min)
+            throw new UsageException($"{name} は {min} 以上の整数で指定してください: {s}");
+        return v;
+    }
+
+    private static DateOnly? ParseDate(string? s, string name)
+    {
+        if (s is null) return null;
+        return DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? d
+            : throw new UsageException($"{name} は YYYY-MM-DD 形式で指定してください: {s}");
+    }
+
+    private static List<CorporationCategory>? ParseKinds(string? s)
+    {
+        if (s is null) return null;
+        var kinds = new List<CorporationCategory>();
+        foreach (var part in s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var v) || v is < 1 or > 4)
+                throw new UsageException($"--kind は 01〜04 で指定してください: {part}");
+            kinds.Add((CorporationCategory)v);
+        }
+        return kinds;
+    }
+
+    private static TextWriter OpenWriter(string? path, TextWriter stdout, bool bom)
+    {
+        if (path is null)
+        {
+            if (bom) stdout.Write('﻿');
+            return new NonClosingWriter(stdout);
+        }
+        return new StreamWriter(path, append: false, new UTF8Encoding(bom));
+    }
+
+    private static string GetVersion()
+    {
+        var asm = typeof(CliApp).Assembly;
+        var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return $"houjin {info ?? asm.GetName().Version?.ToString() ?? "unknown"}";
+    }
+
+    private sealed class MissingAppIdException : Exception;
+
+    /// <summary>標準出力を Dispose で閉じないためのラッパー。</summary>
+    private sealed class NonClosingWriter(TextWriter inner) : TextWriter
+    {
+        public override Encoding Encoding => inner.Encoding;
+        public override void Write(char value) => inner.Write(value);
+        public override void Write(string? value) => inner.Write(value);
+        public override Task WriteAsync(string? value) => inner.WriteAsync(value);
+        public override Task FlushAsync() => inner.FlushAsync();
+        protected override void Dispose(bool disposing) => inner.Flush();
+        public override ValueTask DisposeAsync()
+        {
+            inner.Flush();
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+
+internal static class AsyncEnumerableExtensions
+{
+    public static async IAsyncEnumerable<T> ToAsyncEnumerable<T>(this IEnumerable<T> source)
+    {
+        foreach (var item in source)
+            yield return item;
+        await Task.CompletedTask;
+    }
+}

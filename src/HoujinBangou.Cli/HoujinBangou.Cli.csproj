@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>HoujinBangou.Cli</RootNamespace>
+    <AssemblyName>houjin</AssemblyName>
+    <PackageId>HoujinBangou.Cli</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>houjin</ToolCommandName>
+    <Description>法人番号システム Web-API の結果を JSON / CSV で出力する CLI (dotnet tool)。</Description>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../HoujinBangou/HoujinBangou.csproj" />
+    <InternalsVisibleTo Include="HoujinBangou.Tests" />
+  </ItemGroup>
+</Project>
