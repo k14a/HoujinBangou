@@ -40,5 +40,8 @@
 - [x] C# 版の「差分ファイル対応」（`houjin file --latest-only`、差分ファイルの抜粋テストデータ）を移す（2026-12-15）
   - 実物の差分 3 種（Unicode / Shift_JIS / XML）と `--latest-only` で、C# 版と出力が一致
   - 全国版 XML の zip（586 万件、中に XML 6 つ）を CSV にした結果も C# 版とバイト単位で一致。約 8 分・最大 26 MB（C# 版は約 76 秒・最大 290 MB）
+- [x] C# 版の「DB への反映」（`CorporationChanges` → `group_changes` / `CorporationChange`、`docs/database.md`・`docs/sql/`）を移す（2026-12-15）
+  - 実物の差分 3 種で 1,984 法人・過去情報 218 行・複数行の法人 154 にまとまることを確認（C# 版で確認した数と同じ）
+  - Python 版の CLI の CSV でも docs/sql の手順で PostgreSQL 16 に入ることを確認
 - [ ] C# 版との比較を CI で自動化する（C# 版のリポジトリが private なので、読み取り用のトークンが要る）
 - [ ] C# 版の TODO.md の「実 API で確認」の結果を反映する（アプリケーションID 発行後）
