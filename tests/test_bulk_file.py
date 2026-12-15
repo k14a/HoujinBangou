@@ -124,6 +124,25 @@ def test_reads_zip_skipping_signature_and_in_entry_name_order(data: Path, tmp_pa
     assert [c.sequence_number for c in read_file(zip_path)] == [1, 2, 3, 4]
 
 
+def test_reads_diff_file_with_history_rows(data: Path) -> None:
+    # 差分ファイル diff_20261208 の抜粋。2130001071100 は訂正があったため履歴 5 行がまとめて入る
+    csv = list(read_file(data / "bulk/diff_utf8_excerpt.csv"))
+    xml = list(read_file(data / "bulk/diff_xml_excerpt.xml"))
+    sjis = list(read_file(data / "bulk/diff_sjis_excerpt.csv"))
+
+    assert len(csv) == 8
+    assert csv == xml
+    assert [c.corporate_number for c in sjis] == [c.corporate_number for c in csv]
+    assert all(c.update_date == date(2026, 12, 8) for c in csv)
+
+    history = [c for c in csv if c.corporate_number == "2130001071100"]
+    assert [c.sequence_number for c in history] == [380, 381, 382, 383, 384]
+    assert [c.latest for c in history] == [False, False, False, False, True]
+    change_dates = [c.change_date for c in history]
+    assert change_dates == sorted(change_dates)  # type: ignore[type-var]
+    assert [c.correct for c in history] == [True, True, True, True, False]
+
+
 def test_reads_csv_inside_zip(data: Path, tmp_path: Path) -> None:
     zip_path = make_zip(
         tmp_path / "11_saitama_all_20261130.zip",

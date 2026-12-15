@@ -216,6 +216,21 @@ def test_file_reads_multiple_files_in_order() -> None:
     assert len(corporate_numbers(out)) == 9
 
 
+def test_file_latest_only_drops_history_rows_of_diff_file() -> None:
+    csv = str(DATA / "bulk/diff_utf8_excerpt.csv")
+
+    _, out_all, _ = invoke(["file", csv], app_id=None)
+    assert len(corporate_numbers(out_all)) == 8
+
+    code, out, _ = invoke(["file", csv, "--latest-only"], app_id=None)
+    assert code == EXIT_OK
+    numbers = corporate_numbers(out)
+    assert len(numbers) == 4
+    assert len(set(numbers)) == len(numbers)
+    assert "2130001071100" in numbers
+    assert '"sequenceNumber": 384' in out
+
+
 @pytest.mark.parametrize(("option", "value"), [("--address", "123"), ("--kind", "05"), ("--encoding", "euc")])
 def test_file_rejects_bad_options(option: str, value: str) -> None:
     code, _, _ = invoke(["file", str(DATA / "bulk/saitama_all_utf8_head.csv"), option, value], app_id=None)

@@ -174,6 +174,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", metavar="文字列", help="商号又は名称に含まれる文字列（部分一致）")
     p.add_argument("--exclude-closed", action="store_true", help="登記記録の閉鎖等がある法人を除く")
     p.add_argument("--exclude-hihyoji", action="store_true", help="検索対象除外の法人を除く")
+    p.add_argument(
+        "--latest-only",
+        action="store_true",
+        help="過去情報（latest=0）の行を除く。差分ファイルで法人ごとに最新の 1 行だけが欲しいときに使う",
+    )
     p.add_argument("--encoding", choices=["auto", "utf8", "utf-8", "sjis", "shift_jis", "cp932"], default="auto")
     return parser
 
@@ -298,7 +303,9 @@ def _file(args: argparse.Namespace, stderr: TextIO) -> Iterator[Corporation]:
             return False
         if args.exclude_closed and c.close_date is not None:
             return False
-        return not (args.exclude_hihyoji and c.hihyoji)
+        if args.exclude_hihyoji and c.hihyoji:
+            return False
+        return not (args.latest_only and not c.latest)
 
     def items() -> Iterator[Corporation]:
         for path in args.files:

@@ -36,4 +36,5 @@ check file "$csv" --kind 02 -f csv
 check file "$csv" --address 11207 -f csv
 check file "$csv" --name 裁判所 --kind 01 -f csv
 check file "$csv" --exclude-closed --exclude-hihyoji -f csv
+check file "$DATA/bulk/diff_utf8_excerpt.csv" --latest-only -f csv
 exit $fail
