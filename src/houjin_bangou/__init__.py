@@ -4,6 +4,7 @@ C# 版 HoujinBangou（https://github.com/k14a/HoujinBangou）の Python 移植�
 """
 
 from houjin_bangou.bulk_file import CsvEncoding, read_csv, read_file, read_xml
+from houjin_bangou.changes import CorporationChange, group_changes
 from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, app_id_from_env
 from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
@@ -23,6 +24,7 @@ __all__ = [
     "PROCESS",
     "AsyncHoujinBangouClient",
     "Corporation",
+    "CorporationChange",
     "CorporationCategory",
     "CorporationsResponse",
     "CsvEncoding",
@@ -37,6 +39,7 @@ __all__ = [
     "app_id_from_env",
     "compute_check_digit",
     "get_category",
+    "group_changes",
     "is_valid",
     "parse_response",
     "read_csv",

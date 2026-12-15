@@ -78,7 +78,9 @@ for c in read_file("11_saitama_all_20261130.zip"):
 
 1 件ずつ読むので、全件ファイル（全国版は展開すると XML 6.5 GB）でもメモリに全部は載せません。zip は展開せずに読み、中に XML が複数ある場合（全国版は `_01`〜`_06`）は名前の順に続けて読みます。全国版 XML の zip（586 万件）を CSV に変換して約 8 分、メモリは最大 26 MB でした（C# 版は約 76 秒）。CSV の文字コードは自動判定します（`csv_encoding="utf8"` / `"sjis"` で指定も可）。
 
-差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が False の行）がまとめて入り、同じ法人番号が複数行出ます。同じ法人の行は `change_date` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `c.latest` が True の行だけを使ってください（CLI では `--latest-only`）。
+差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が False の行）がまとめて入り、同じ法人番号が複数行出ます。同じ法人の行は `change_date` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `c.latest` が True の行だけを使ってください（CLI では `--latest-only`）。`group_changes` を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
+
+データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
 
 ### 保存した Web-API の応答 XML を読む
 
