@@ -118,6 +118,8 @@ houjin file diff_20261208.zip --latest-only -f csv -o diff.csv
 - 絞り込み: `--address`（都道府県 2 桁 / 市区町村 5 桁）、`--kind`（01〜04）、`--name`（部分一致）、`--exclude-closed`、`--exclude-hihyoji`、`--latest-only`
 - 差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が 0 の行）がまとめて入り、同じ法人番号が複数行出ます。
   同じ法人の行は `changeDate` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `--latest-only`（ライブラリでは `c.Latest` が true の行だけを使う）を指定してください。
+  ライブラリの `CorporationChanges.GroupAsync` を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
+- データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
 
 ## 開発
 
