@@ -54,7 +54,7 @@ public static class CorporationXmlParser
         };
     }
 
-    private static Corporation ParseCorporation(XElement e) => new()
+    internal static Corporation ParseCorporation(XElement e) => new()
     {
         SequenceNumber = Int(e, "sequenceNumber"),
         CorporateNumber = Str(e, "corporateNumber") ?? "",

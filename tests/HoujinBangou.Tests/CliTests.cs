@@ -170,4 +170,74 @@ public class CliTests
             File.Delete(path);
         }
     }
+
+    private static List<string> CorporateNumbers(string json)
+        => JsonDocument.Parse(json).RootElement.EnumerateArray().Select(e => e.GetProperty("corporateNumber").GetString()!).ToList();
+
+    [Fact]
+    public async Task File_reads_bulk_csv_without_app_id()
+    {
+        var (exit, output, err) = await Run(["file", TestData.Path("bulk/saitama_all_utf8_head.csv")], appId: null);
+
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Equal("", err);
+        Assert.Equal(7, CorporateNumbers(output).Count);
+    }
+
+    [Fact]
+    public async Task File_filters_by_kind_address_and_name()
+    {
+        var csv = TestData.Path("bulk/saitama_all_utf8_head.csv");
+
+        var (_, byKind, _) = await Run(["file", csv, "--kind", "02"], appId: null);
+        Assert.Equal(["1000020110001", "1000020112071"], CorporateNumbers(byKind));
+
+        var (_, byCity, _) = await Run(["file", csv, "--address", "11207"], appId: null);
+        Assert.Equal(["1000013050031", "1000020112071"], CorporateNumbers(byCity));
+
+        var (_, byName, _) = await Run(["file", csv, "--name", "裁判所", "--kind", "01"], appId: null);
+        Assert.Equal(["1000013050023", "1000013050031"], CorporateNumbers(byName));
+
+        var (_, byPref, _) = await Run(["file", csv, "--address", "13"], appId: null);
+        Assert.Empty(CorporateNumbers(byPref));
+    }
+
+    [Fact]
+    public async Task File_warns_when_reading_shift_jis()
+    {
+        var (exit, output, err) = await Run(["file", TestData.Path("bulk/saitama_all_sjis_head.csv"), "-f", "csv"], appId: null);
+
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Contains("Shift_JIS", err);
+        Assert.Contains("有限会社泰山工業", output);
+    }
+
+    [Fact]
+    public async Task File_reads_multiple_files_in_order()
+    {
+        var xml = TestData.Path("bulk/saitama_all_xml_head.xml");
+        var csv = TestData.Path("bulk/saitama_all_utf8_head.csv");
+        var (exit, output, _) = await Run(["file", xml, csv], appId: null);
+
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Equal(9, CorporateNumbers(output).Count);
+    }
+
+    [Theory]
+    [InlineData("--address", "123")]
+    [InlineData("--kind", "05")]
+    [InlineData("--encoding", "euc")]
+    public async Task File_rejects_bad_options(string option, string value)
+    {
+        var (exit, _, _) = await Run(["file", TestData.Path("bulk/saitama_all_utf8_head.csv"), option, value], appId: null);
+        Assert.Equal(CliApp.ExitUsage, exit);
+    }
+
+    [Fact]
+    public async Task File_missing_file_is_usage_error()
+    {
+        var (exit, _, err) = await Run(["file", "no-such-file.zip"], appId: null);
+        Assert.Equal(CliApp.ExitUsage, exit);
+        Assert.Contains("no-such-file.zip", err);
+    }
 }
