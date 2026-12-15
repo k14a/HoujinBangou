@@ -21,6 +21,7 @@ import httpx
 
 from houjin_bangou import __version__
 from houjin_bangou.bulk_file import CsvEncoding, read_file
+from houjin_bangou.check_command import CheckUsageError, run_check
 from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient
 from houjin_bangou.codes import CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
@@ -46,6 +47,9 @@ diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を�
 --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
 file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
       CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
+check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
+       差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
+       ダウンロードできます。差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
 アプリケーションIDは環境変数 {APP_ID_ENVIRONMENT_VARIABLE} から読みます。
 
@@ -166,6 +170,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("convert", parents=[common], help="保存した応答 XML を変換する（API を呼ばない）")
     p.add_argument("file", metavar="応答XMLファイル")
+
+    p = sub.add_parser("check", help="全件ファイル以降の差分ファイルがそろっているかを調べる（ID 不要）")
+    p.add_argument("paths", nargs="+", metavar="一括ファイルかフォルダ")
+    p.add_argument(
+        "--until", type=_date, metavar="YYYY-MM-DD", help="どの日までの差分を調べるか（既定: 今日より前の最後の提供日）"
+    )
+    p.add_argument(
+        "--all-date", type=_date, metavar="YYYY-MM-DD", help="全件ファイルを置いていない場合に、反映済みの全件の日付"
+    )
+    p.add_argument("--today", type=_date, metavar="YYYY-MM-DD", help="今日の日付（既定: 日本時間の今日）")
+    p.add_argument("--verify", action="store_true", help="中身も読み、一連番号の抜けと更新年月日を調べる")
 
     p = sub.add_parser("file", parents=[common], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
     p.add_argument("files", nargs="+", metavar="一括ファイル")
@@ -370,6 +385,12 @@ def run(
         if args.command is None:
             stdout.write(parser.format_help())
             return EXIT_USAGE
+
+        if args.command == "check":
+            try:
+                return EXIT_OK if run_check(args, stdout, stderr) else EXIT_ERROR
+            except CheckUsageError as e:
+                raise UsageError(str(e)) from None
 
         warnings: list[str] = []
         clients: list[HoujinBangouClient] = []
