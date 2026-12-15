@@ -1,10 +1,8 @@
 namespace HoujinBangou.Tests;
 
-public class CorporationXmlParserTests
-{
+public class CorporationXmlParserTests {
     [Fact]
-    public void Parses_header_and_all_fields()
-    {
+    public void Parses_header_and_all_fields() {
         var r = CorporationXmlParser.Parse(TestData.Read("num_two.xml"));
 
         Assert.Equal(new DateOnly(2026, 12, 14), r.LastUpdateDate);
@@ -35,8 +33,7 @@ public class CorporationXmlParserTests
     }
 
     [Fact]
-    public void Parses_closed_corporation_and_escaped_text()
-    {
+    public void Parses_closed_corporation_and_escaped_text() {
         var b = CorporationXmlParser.Parse(TestData.Read("num_two.xml")).Corporations[1];
 
         Assert.Equal("合同会社サンプル & パートナーズ", b.Name);
@@ -50,16 +47,14 @@ public class CorporationXmlParserTests
     }
 
     [Fact]
-    public void Parses_empty_result()
-    {
+    public void Parses_empty_result() {
         var r = CorporationXmlParser.Parse(TestData.Read("empty.xml"));
         Assert.Equal(0, r.Count);
         Assert.Empty(r.Corporations);
     }
 
     [Fact]
-    public async Task Parses_from_stream()
-    {
+    public async Task Parses_from_stream() {
         await using var fs = File.OpenRead(TestData.Path("diff_page1.xml"));
         var r = await CorporationXmlParser.ParseAsync(fs);
         Assert.True(r.HasNextDivision);
@@ -67,14 +62,12 @@ public class CorporationXmlParserTests
     }
 
     [Fact]
-    public void Rejects_unexpected_root()
-    {
+    public void Rejects_unexpected_root() {
         Assert.Throws<FormatException>(() => CorporationXmlParser.Parse("<foo/>"));
     }
 
     [Fact]
-    public void Rejects_dtd()
-    {
+    public void Rejects_dtd() {
         const string xml = """<?xml version="1.0"?><!DOCTYPE corporations [<!ENTITY x "y">]><corporations/>""";
         Assert.Throws<System.Xml.XmlException>(() => CorporationXmlParser.Parse(xml));
     }

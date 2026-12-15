@@ -5,8 +5,7 @@ namespace HoujinBangou;
 /// プロパティ名・順序は Web-API Ver.4 の XML 要素名に合わせている。
 /// コード値は API の値（文字列）のまま保持する。意味は <see cref="CodeTables"/> を参照。
 /// </summary>
-public sealed record Corporation
-{
+public sealed record Corporation {
     /// <summary>一連番号（分割された全ファイルを通した連番）。</summary>
     public int SequenceNumber { get; init; }
     /// <summary>法人番号（13 桁）。</summary>

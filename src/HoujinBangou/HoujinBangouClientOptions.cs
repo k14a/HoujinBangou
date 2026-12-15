@@ -1,8 +1,7 @@
 namespace HoujinBangou;
 
 /// <summary><see cref="HoujinBangouClient"/> の設定。</summary>
-public sealed class HoujinBangouClientOptions
-{
+public sealed class HoujinBangouClientOptions {
     /// <summary>アプリケーションIDを読む環境変数名の既定値。</summary>
     public const string DefaultEnvironmentVariable = "HOUJIN_BANGOU_APP_ID";
 
@@ -28,11 +27,12 @@ public sealed class HoujinBangouClientOptions
     /// 環境変数からアプリケーションIDを読んで設定を作る。
     /// 環境変数が未設定または空なら <see cref="InvalidOperationException"/>。
     /// </summary>
-    public static HoujinBangouClientOptions FromEnvironment(string variable = DefaultEnvironmentVariable)
-    {
+    public static HoujinBangouClientOptions FromEnvironment(string variable = DefaultEnvironmentVariable) {
         var id = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(id))
+        if (string.IsNullOrWhiteSpace(id)) {
             throw new InvalidOperationException($"環境変数 {variable} にアプリケーションIDが設定されていません。");
+        }
+
         return new HoujinBangouClientOptions { ApplicationId = id.Trim() };
     }
 }

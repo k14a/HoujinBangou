@@ -10,8 +10,7 @@ namespace HoujinBangou.Cli;
 internal enum OutputFormat { Json, Csv }
 
 /// <summary>法人情報を JSON 配列または CSV で書き出す。</summary>
-internal static class OutputWriters
-{
+internal static class OutputWriters {
     /// <summary>CSV の列（API の XML 要素名と同じ名前・順序）。</summary>
     internal static readonly (string Header, Func<Corporation, string?> Get)[] CsvColumns =
     [
@@ -47,8 +46,7 @@ internal static class OutputWriters
         ("hihyoji", c => Flag(c.Hihyoji)),
     ];
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
+    private static readonly JsonSerializerOptions JsonOptions = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         // 日本語をエスケープせずに出力する
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
@@ -56,22 +54,21 @@ internal static class OutputWriters
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    public static async Task WriteAsync(IAsyncEnumerable<Corporation> items, OutputFormat format, TextWriter writer, CancellationToken ct)
-    {
-        if (format == OutputFormat.Csv)
+    public static async Task WriteAsync(IAsyncEnumerable<Corporation> items, OutputFormat format, TextWriter writer, CancellationToken ct) {
+        if (format == OutputFormat.Csv) {
             await WriteCsvAsync(items, writer, ct);
-        else
+        } else {
             await WriteJsonAsync(items, writer, ct);
+        }
+
         await writer.FlushAsync(ct);
     }
 
-    private static async Task WriteJsonAsync(IAsyncEnumerable<Corporation> items, TextWriter writer, CancellationToken ct)
-    {
+    private static async Task WriteJsonAsync(IAsyncEnumerable<Corporation> items, TextWriter writer, CancellationToken ct) {
         // 全件をメモリに溜めずに 1 件ずつ書く
         await writer.WriteAsync("[");
         var first = true;
-        await foreach (var c in items.WithCancellation(ct))
-        {
+        await foreach (var c in items.WithCancellation(ct)) {
             await writer.WriteAsync(first ? "\n" : ",\n");
             first = false;
             var json = JsonSerializer.Serialize(c, JsonOptions);
@@ -83,16 +80,16 @@ internal static class OutputWriters
     private static string Indent(string json)
         => "  " + json.Replace("\n", "\n  ", StringComparison.Ordinal);
 
-    private static async Task WriteCsvAsync(IAsyncEnumerable<Corporation> items, TextWriter writer, CancellationToken ct)
-    {
+    private static async Task WriteCsvAsync(IAsyncEnumerable<Corporation> items, TextWriter writer, CancellationToken ct) {
         await writer.WriteAsync(string.Join(",", CsvColumns.Select(col => col.Header)) + "\r\n");
         var sb = new StringBuilder();
-        await foreach (var c in items.WithCancellation(ct))
-        {
+        await foreach (var c in items.WithCancellation(ct)) {
             sb.Clear();
-            for (var i = 0; i < CsvColumns.Length; i++)
-            {
-                if (i > 0) sb.Append(',');
+            for (var i = 0; i < CsvColumns.Length; i++) {
+                if (i > 0) {
+                    sb.Append(',');
+                }
+
                 AppendCsvField(sb, CsvColumns[i].Get(c));
             }
             sb.Append("\r\n");
@@ -100,11 +97,12 @@ internal static class OutputWriters
         }
     }
 
-    internal static void AppendCsvField(StringBuilder sb, string? value)
-    {
-        if (string.IsNullOrEmpty(value)) return;
-        if (value.AsSpan().IndexOfAny(",\"\r\n") < 0)
-        {
+    internal static void AppendCsvField(StringBuilder sb, string? value) {
+        if (string.IsNullOrEmpty(value)) {
+            return;
+        }
+
+        if (value.AsSpan().IndexOfAny(",\"\r\n") < 0) {
             sb.Append(value);
             return;
         }

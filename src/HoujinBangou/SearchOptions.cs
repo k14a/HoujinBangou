@@ -1,8 +1,7 @@
 namespace HoujinBangou;
 
 /// <summary>検索条件の法人種別（kind パラメータ。最大 4 件まで指定可能）。</summary>
-public enum CorporationCategory
-{
+public enum CorporationCategory {
     /// <summary>01: 国の機関。</summary>
     NationalOrgan = 1,
     /// <summary>02: 地方公共団体。</summary>
@@ -14,8 +13,7 @@ public enum CorporationCategory
 }
 
 /// <summary>商号又は名称の検索方式（mode パラメータ）。</summary>
-public enum NameSearchMode
-{
+public enum NameSearchMode {
     /// <summary>1: 前方一致（API の既定値）。</summary>
     Prefix = 1,
     /// <summary>2: 部分一致。</summary>
@@ -23,8 +21,7 @@ public enum NameSearchMode
 }
 
 /// <summary>商号又は名称の検索対象（target パラメータ）。</summary>
-public enum NameSearchTarget
-{
+public enum NameSearchTarget {
     /// <summary>1: JIS 第一・第二水準であいまい検索（API の既定値）。</summary>
     Fuzzy = 1,
     /// <summary>2: JIS 第一～第四水準で完全一致検索。</summary>
@@ -34,8 +31,7 @@ public enum NameSearchTarget
 }
 
 /// <summary>取得期間指定（/diff）の条件。</summary>
-public sealed record DiffQuery
-{
+public sealed record DiffQuery {
     /// <summary>取得期間開始日（必須。2015-12-01 以降）。</summary>
     public required DateOnly From { get; init; }
     /// <summary>取得期間終了日（必須。開始日から 50 日以内）。</summary>
@@ -49,8 +45,7 @@ public sealed record DiffQuery
 }
 
 /// <summary>法人名指定（/name）の条件。</summary>
-public sealed record NameQuery
-{
+public sealed record NameQuery {
     /// <summary>商号又は名称（必須）。</summary>
     public required string Name { get; init; }
     /// <summary>検索方式。null なら API の既定（前方一致）。</summary>
