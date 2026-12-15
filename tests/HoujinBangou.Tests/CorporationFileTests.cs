@@ -155,6 +155,26 @@ public class CorporationFileTests : IDisposable
     }
 
     [Fact]
+    public async Task Reads_diff_file_with_history_rows()
+    {
+        // 差分ファイル diff_20261208 の抜粋。2130001071100 は訂正があったため履歴 5 行がまとめて入る
+        var csv = await ToListAsync(CorporationFile.ReadAsync(TestData.Path("bulk/diff_utf8_excerpt.csv")));
+        var xml = await ToListAsync(CorporationFile.ReadAsync(TestData.Path("bulk/diff_xml_excerpt.xml")));
+        var sjis = await ToListAsync(CorporationFile.ReadAsync(TestData.Path("bulk/diff_sjis_excerpt.csv")));
+
+        Assert.Equal(8, csv.Count);
+        Assert.Equal(csv, xml);
+        Assert.Equal(csv.Select(c => c.CorporateNumber), sjis.Select(c => c.CorporateNumber));
+        Assert.All(csv, c => Assert.Equal(new DateOnly(2026, 12, 8), c.UpdateDate));
+
+        var history = csv.Where(c => c.CorporateNumber == "2130001071100").ToList();
+        Assert.Equal([380, 381, 382, 383, 384], history.Select(c => c.SequenceNumber));
+        Assert.Equal([false, false, false, false, true], history.Select(c => c.Latest));
+        Assert.Equal(history.Select(c => c.ChangeDate).Order(), history.Select(c => c.ChangeDate));
+        Assert.Equal([true, true, true, true, false], history.Select(c => c.Correct));
+    }
+
+    [Fact]
     public async Task Reads_csv_inside_zip()
     {
         var zip = MakeZip("11_saitama_all_20261130.zip", ("11_saitama_all_20261130.csv", TestData.Path("bulk/saitama_all_sjis_head.csv")));

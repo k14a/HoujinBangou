@@ -109,11 +109,15 @@ await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip")
 ```sh
 houjin file 11_saitama_all_20261130.zip --kind 03 --exclude-closed -f csv -o saitama.csv
 houjin file 11_saitama_all_20261130_01.zip 11_saitama_all_20261130_02.zip --address 11201 --name 工業
+houjin file diff_20261208.zip --latest-only -f csv -o diff.csv
 ```
 
-- 1 件ずつ読むので、全件ファイル（数百 MB）でもメモリに全部は載せません。
+- zip は展開せずにそのまま読みます。zip の中に XML が複数ある場合（全国版は `_01`〜`_06`）は名前の順に続けて読みます。
+- 1 件ずつ読むので、全件ファイル（全国版は展開すると XML 6.5 GB / CSV 1.27 GB）でもメモリに全部は載せません。全国版 XML の zip（586 万件）を CSV に変換して約 76 秒、メモリは最大 290 MB でした（クラウド環境、Release ビルド）。
 - CSV の文字コードは自動判定します（`--encoding utf8|sjis` で指定も可）。
-- 絞り込み: `--address`（都道府県 2 桁 / 市区町村 5 桁）、`--kind`（01〜04）、`--name`（部分一致）、`--exclude-closed`、`--exclude-hihyoji`
+- 絞り込み: `--address`（都道府県 2 桁 / 市区町村 5 桁）、`--kind`（01〜04）、`--name`（部分一致）、`--exclude-closed`、`--exclude-hihyoji`、`--latest-only`
+- 差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が 0 の行）がまとめて入り、同じ法人番号が複数行出ます。
+  同じ法人の行は `changeDate` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `--latest-only`（ライブラリでは `c.Latest` が true の行だけを使う）を指定してください。
 
 ## 開発
 
