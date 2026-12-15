@@ -223,6 +223,23 @@ public class CliTests
         Assert.Equal(9, CorporateNumbers(output).Count);
     }
 
+    [Fact]
+    public async Task File_latest_only_drops_history_rows_of_diff_file()
+    {
+        var csv = TestData.Path("bulk/diff_utf8_excerpt.csv");
+
+        var (_, all, _) = await Run(["file", csv], appId: null);
+        Assert.Equal(8, CorporateNumbers(all).Count);
+
+        var (exit, latest, _) = await Run(["file", csv, "--latest-only"], appId: null);
+        Assert.Equal(CliApp.ExitOk, exit);
+        var numbers = CorporateNumbers(latest);
+        Assert.Equal(4, numbers.Count);
+        Assert.Equal(numbers.Distinct(), numbers);
+        Assert.Contains("2130001071100", numbers);
+        Assert.Contains("\"sequenceNumber\": 384", latest);
+    }
+
     [Theory]
     [InlineData("--address", "123")]
     [InlineData("--kind", "05")]

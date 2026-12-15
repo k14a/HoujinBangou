@@ -17,7 +17,7 @@ internal static class CliApp
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -31,7 +31,7 @@ internal static class CliApp
                       [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all | --divide <n>]
           houjin convert <応答XMLファイル>     (API を呼ばずに XML を変換)
           houjin file <一括ファイル>... [--address <コード>] [--kind <01..04,...>] [--name <文字列>]
-                      [--exclude-closed] [--exclude-hihyoji] [--encoding auto|utf8|sjis]
+                      [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
 
         共通オプション:
@@ -48,6 +48,8 @@ internal static class CliApp
         file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
               --address は都道府県コード（2 桁）か、都道府県＋市区町村コード（5 桁）。
               --name は商号又は名称に含まれる文字列（部分一致）。
+              --latest-only は過去情報（latest=0）の行を除きます。差分ファイルには、訂正があった法人の履歴が
+              まとめて入るため、法人ごとに最新の 1 行だけが欲しいときに使います。
               CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 
         アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
@@ -195,6 +197,7 @@ internal static class CliApp
             throw new UsageException("--name に空文字は指定できません。");
         var excludeClosed = parsed.Has("--exclude-closed");
         var excludeHihyoji = parsed.Has("--exclude-hihyoji");
+        var latestOnly = parsed.Has("--latest-only");
         var encoding = parsed.Get("--encoding")?.ToLowerInvariant() switch
         {
             null or "auto" => CsvFileEncoding.Auto,
@@ -221,7 +224,8 @@ internal static class CliApp
             && (kinds is null || (CodeTables.GetCategory(c.Kind) is { } cat && kinds.Contains(cat)))
             && (name is null || (c.Name?.Contains(name, StringComparison.Ordinal) ?? false))
             && (!excludeClosed || c.CloseDate is null)
-            && (!excludeHihyoji || !c.Hihyoji);
+            && (!excludeHihyoji || !c.Hihyoji)
+            && (!latestOnly || c.Latest);
 
         return ReadFiles(paths, options, Match, ct);
     }
