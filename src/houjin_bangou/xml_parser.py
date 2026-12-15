@@ -97,6 +97,7 @@ def _parse_root(root: Element) -> CorporationsResponse:
 
 def parse_response(source: str | bytes | IO[bytes]) -> CorporationsResponse:
     """XML 文字列・バイト列・バイナリストリームを解析する（文字コードは XML 宣言に従う）。"""
+    root: Element | None
     if isinstance(source, (str, bytes)):
         root = SafeET.fromstring(source, forbid_dtd=True)
     else:
