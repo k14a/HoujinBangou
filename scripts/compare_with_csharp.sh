@@ -87,6 +87,32 @@ check_list file "$csv" --list "$tmp/broken.json"
 check_list num --list "$tmp/many.csv"
 check_list num --list "$tmp/many.csv" --history
 
+# 形式の違うファイル・途中で切れたファイル。標準エラーの文言も含めて比べる
+b="$tmp/bad"; mkdir "$b"
+: >"$b/empty.csv"; : >"$b/empty.xml"; : >"$b/empty.zip"
+printf '日付,金額\n2026-12-01,100\n' >"$b/other.csv"
+printf '<!DOCTYPE html><html><body>404</body></html>' | tee "$b/page.zip" "$b/page.csv" >"$b/page.xml"
+printf '<?xml version="1.0"?><rss/>' >"$b/rss.xml"
+cp "$csv" "$b/csv.xml"; cp "$csv" "$b/csv.zip"; cp "$DATA/num_two.xml" "$b/xml.csv"
+cp "$DATA/bulk/signed/diff_20261208.zip" "$b/zip.csv"
+head -c -60 "$csv" >"$b/cut.csv"
+head -c -200 "$DATA/bulk/saitama_all_xml_head.xml" >"$b/cut.xml"
+head -c 90000 "$DATA/bulk/signed/diff_20261208.zip" >"$b/cut.zip"
+sed 's/1000012160013/1.00001E+12/' "$csv" >"$b/excel.csv"
+$CS file "$csv" -f csv >"$b/houjin_output.csv"
+python3 -c "
+import sys, zipfile
+for name, entry in (('nodata.zip', 'a.txt'), ('nested.zip', 'a.zip'), ('office.zip', '[Content_Types].xml'), ('othercsv.zip', 'a.csv')):
+    with zipfile.ZipFile(f'{sys.argv[1]}/{name}', 'w') as z:
+        z.writestr(entry, 'x,y')" "$b"
+for f in "$b"/* "$tmp/list.csv" "$tmp/plain.csv" "$tmp/list.json"; do
+  check_list file "$f" -f csv
+done
+for f in "$b"/*.xml "$b"/*.zip "$csv"; do check_list convert "$f"; done
+for f in "$b"/*.csv "$b/cut.zip" "$csv"; do check_list file "$csv" --list "$f" -f csv; done
+check_list file "$csv" "$b/other.csv" -f csv
+check_list file "$csv" --encoding sjis -f csv
+
 # diff の期間のチェック。API を呼ぶ前にエラーになるので、アプリケーションID はダミーでよい
 export HOUJIN_BANGOU_APP_ID=dummy
 check_list diff --from 2026-10-01 --to 2026-11-20

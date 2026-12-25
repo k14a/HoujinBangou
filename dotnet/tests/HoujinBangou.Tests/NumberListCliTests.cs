@@ -220,7 +220,7 @@ public sealed class NumberListCliTests : IDisposable {
     [InlineData("a.json", """[{"no": "7000012050002"}]""", null, CliApp.ExitUsage, "ある列: no")]
     [InlineData("a.json", "[", null, CliApp.ExitError, "JSON として読めません")]
     [InlineData("a.json", "{}", null, CliApp.ExitError, "配列")]
-    [InlineData("a.csv", "", null, CliApp.ExitUsage, "取得できる法人番号がありません")]
+    [InlineData("a.csv", "", null, CliApp.ExitUsage, "一覧ファイルが空です")]
     [InlineData("a.txt", "7000012050002", null, CliApp.ExitUsage, ".csv / .tsv / .json")]
     public async Task Unreadable_list_is_an_error(string name, string text, string? column, int expected, string message) {
         string[] args = ["num", "--list", this.Write(name, text)];
@@ -291,5 +291,41 @@ public sealed class NumberListCliTests : IDisposable {
             Assert.Equal(CliApp.ExitUsage, exit);
         }
         Assert.False(File.Exists("a.csv"));
+    }
+
+    [Fact]
+    public async Task Bulk_file_given_as_list_is_an_error() {
+        var (exit, _, err) = await Run(["file", BulkCsv, "--list", BulkCsv]);
+        Assert.Equal(CliApp.ExitUsage, exit);
+        Assert.Contains("--list に指定したのは国税庁の一括ファイルです", err);
+    }
+
+    [Fact]
+    public async Task Wrong_file_stops_before_output_and_shows_how_to_specify() {
+        var list = this.Write("list.csv", "法人番号\n7000012050002\n");
+        var output = this.Write("out.csv", "前回の結果");
+        var (exit, _, err) = await Run(["file", BulkCsv, list, "-f", "csv", "-o", output]); // 2 つめが違うファイル
+        Assert.Equal(CliApp.ExitError, exit);
+        Assert.Contains("list.csv は国税庁の一括ファイルではありません", err);
+        Assert.Contains("--list <一覧ファイル>", err);
+        Assert.DoesNotContain("途中まで", err);
+        Assert.Equal("前回の結果", File.ReadAllText(output));
+    }
+
+    [Fact]
+    public async Task Truncated_file_tells_that_output_is_incomplete() {
+        var text = File.ReadAllText(BulkCsv);
+        var (exit, _, err) = await Run(["file", this.Write("cut.csv", text[..^60]), "-f", "csv"]);
+        Assert.Equal(CliApp.ExitError, exit);
+        Assert.Contains("ダウンロードし直して", err);
+        Assert.Contains("出力は途中まで", err);
+    }
+
+    [Fact]
+    public async Task Convert_explains_files_that_are_not_responses() {
+        var (exit, _, err) = await Run(["convert", this.Write("a.xml", "<!DOCTYPE html><html></html>")]);
+        Assert.Equal(CliApp.ExitError, exit);
+        Assert.Contains("HTML", err);
+        Assert.Contains("houjin file で読みます", err);
     }
 }

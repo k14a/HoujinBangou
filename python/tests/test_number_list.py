@@ -181,7 +181,7 @@ def test_tsv_output_quotes_only_when_needed() -> None:
         ("a.json", json.dumps([{"no": "7000012050002"}]), None, EXIT_USAGE, "ある列: no"),
         ("a.json", "[", None, EXIT_ERROR, "JSON として読めません"),
         ("a.json", "{}", None, EXIT_ERROR, "配列"),
-        ("a.csv", "", None, EXIT_USAGE, "取得できる法人番号がありません"),
+        ("a.csv", "", None, EXIT_USAGE, "一覧ファイルが空です"),
         ("a.txt", "7000012050002", None, EXIT_USAGE, ".csv / .tsv / .json"),
     ],
 )

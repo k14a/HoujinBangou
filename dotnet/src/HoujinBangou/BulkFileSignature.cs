@@ -110,7 +110,7 @@ public static class BulkFileSignature {
         if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase)) {
             using var zip = ZipFile.OpenRead(path);
             var entries = zip.Entries.ToDictionary(e => e.FullName, StringComparer.Ordinal);
-            foreach (var entry in entries.Values.Where(e => IsDataFile(e.FullName)).OrderBy(e => e.FullName, StringComparer.Ordinal)) {
+            foreach (var entry in entries.Values.Where(e => CorporationFile.IsDataEntry(e.FullName)).OrderBy(e => e.FullName, StringComparer.Ordinal)) {
                 if (!entries.TryGetValue(entry.FullName + ".asc", out var ascEntry)) {
                     results.Add(new SignatureCheck(entry.FullName, SignatureStatus.Missing));
                     continue;
@@ -131,9 +131,6 @@ public static class BulkFileSignature {
         }
         return results;
     }
-
-    private static bool IsDataFile(string name) =>
-        Path.GetExtension(name).ToLowerInvariant() is ".csv" or ".xml";
 
     private static byte[] PadLeft(byte[] value, int length) {
         if (value.Length >= length) {

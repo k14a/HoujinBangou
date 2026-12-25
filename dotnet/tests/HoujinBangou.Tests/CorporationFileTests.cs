@@ -182,13 +182,13 @@ public class CorporationFileTests : IDisposable {
             zip.CreateEntry("readme.txt");
         }
 
-        await Assert.ThrowsAsync<FormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
+        await Assert.ThrowsAsync<CorporationFileFormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
     }
 
     [Fact]
     public async Task Wrong_column_count_reports_line_number() {
         var csv = "1,1000012160013,01\n";
-        var ex = await Assert.ThrowsAsync<FormatException>(
+        var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(
             () => ToListAsync(CorporationFile.ReadCsvAsync(new MemoryStream(Encoding.UTF8.GetBytes(csv)), CsvFileEncoding.Utf8)));
         Assert.Contains("1 行目", ex.Message);
         Assert.Contains("3", ex.Message);
@@ -216,7 +216,7 @@ public class CorporationFileTests : IDisposable {
     public async Task Unsupported_extension_is_an_error() {
         var path = Path.Combine(this._dir, "data.txt");
         File.WriteAllText(path, "");
-        await Assert.ThrowsAsync<FormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
+        await Assert.ThrowsAsync<CorporationFileFormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
     }
 
     [Theory]
@@ -233,4 +233,107 @@ public class CorporationFileTests : IDisposable {
     [InlineData("999")]
     [InlineData("30")]
     public void GetCategory_returns_null_for_unknown(string? kind) => Assert.Null(CodeTables.GetCategory(kind));
+
+    private string Write(string name, byte[] bytes) {
+        var path = Path.Combine(this._dir, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    private static byte[] BulkCsv => File.ReadAllBytes(TestData.Path("bulk/saitama_all_utf8_head.csv"));
+
+    public static TheoryData<string, string, string> NotBulkFiles => new() {
+        { "a.csv", "法人番号,取引先名\n7000012050002,架空商事\n", "法人番号の一覧ファイル" },
+        { "a.csv", "7000012050002\n", "法人番号の一覧ファイル" },
+        { "a.csv", "sequenceNumber,corporateNumber\n1,7000012050002\n", "houjin が出力した CSV" },
+        { "a.csv", "日付,金額\n2026-12-01,100\n", "1 行目の列数が 2" },
+        { "a.csv", "<corporations/>", "XML ファイル" },
+        { "a.csv", "PK\u0003\u0004....", "zip ファイル" },
+        { "a.csv", "PK\u0003\u0004....[Content_Types].xml", "Office" },
+        { "a.csv", "%PDF-1.7\n", "PDF" },
+        { "a.xml", "<!DOCTYPE html><html></html>", "HTML" },
+        { "a.xml", "<rss/>", "ルート要素が corporations ではありません" },
+        { "a.xml", "日付,金額\n", "XML ではありません" },
+        { "a.xml", "<corporations><corporation><name>架空</name></corporation></corporations>", "corporateNumber" },
+        { "a.zip", "<html>404</html>", "HTML" },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotBulkFiles))]
+    public async Task Other_kinds_of_files_are_reported(string name, string text, string message) {
+        var path = this.Write(name, Encoding.UTF8.GetBytes(text));
+        var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => CorporationFile.CheckFormatAsync(path));
+        Assert.Equal(CorporationFileError.NotBulkFile, ex.Error);
+        Assert.Contains(message, ex.Message);
+        Assert.Contains(name, ex.Message);
+    }
+
+    [Theory]
+    [InlineData("a.csv")]
+    [InlineData("a.xml")]
+    [InlineData("a.zip")]
+    public async Task Empty_file_is_an_error(string name) {
+        var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => CorporationFile.CheckFormatAsync(this.Write(name, [])));
+        Assert.Equal(CorporationFileError.Corrupted, ex.Error);
+        Assert.Contains("空のファイル", ex.Message);
+    }
+
+    [Fact]
+    public async Task Truncated_files_are_reported_as_corrupted() {
+        var csv = BulkCsv;
+        var xml = File.ReadAllBytes(TestData.Path("bulk/saitama_all_xml_head.xml"));
+        var zip = File.ReadAllBytes(TestData.Path("bulk/signed/diff_20261208.zip"));
+        string[] paths = [
+            this.Write("row.csv", csv[..^60]),
+            this.Write("quote.csv", csv[..csv.AsSpan().LastIndexOf((byte)'"')]),
+            this.Write("cut.xml", xml[..^200]),
+            this.Write("cut.zip", zip[..90_000]),
+        ];
+        foreach (var path in paths) {
+            var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
+            Assert.Equal(CorporationFileError.Corrupted, ex.Error);
+        }
+    }
+
+    [Fact]
+    public async Task Invalid_bytes_are_an_error_instead_of_being_replaced() {
+        byte[] bad = [.. BulkCsv, .. BulkCsv];
+        bad[bad.AsSpan().LastIndexOf("有限会社"u8)] = 0xFF;
+        // 先頭 64KB の判定では Shift_JIS とみなされるので、文字コードを指定して読む
+        var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(
+            () => ToListAsync(CorporationFile.ReadCsvAsync(new MemoryStream(bad), CsvFileEncoding.Utf8)));
+        Assert.Contains("UTF-8 として読めない文字", ex.Message);
+    }
+
+    [Fact]
+    public async Task Utf8_csv_with_bom_is_read() {
+        byte[] csv = [0xEF, 0xBB, 0xBF, .. BulkCsv];
+        Assert.Equal(7, (await ToListAsync(CorporationFile.ReadCsvAsync(new MemoryStream(csv)))).Count);
+    }
+
+    [Fact]
+    public async Task Zip_made_by_macos_is_read() {
+        var path = Path.Combine(this._dir, "mac.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create)) {
+            using (var w = zip.CreateEntry("__MACOSX/._a.csv").Open()) {
+                w.Write([0, 5, 22, 7]);
+            }
+
+            zip.CreateEntryFromFile(TestData.Path("bulk/saitama_all_utf8_head.csv"), "a.csv");
+        }
+
+        Assert.Equal(7, (await ToListAsync(CorporationFile.ReadAsync(path))).Count);
+        Assert.Equal("a.csv", Assert.Single(await BulkFileSignature.VerifyFileAsync(path)).Name);
+    }
+
+    [Fact]
+    public async Task Zip_containing_zip_is_an_error() {
+        var path = Path.Combine(this._dir, "outer.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create)) {
+            zip.CreateEntryFromFile(TestData.Path("bulk/signed/diff_20261208.zip"), "diff_20261208.zip");
+        }
+
+        var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => CorporationFile.CheckFormatAsync(path));
+        Assert.Contains("展開して", ex.Message);
+    }
 }

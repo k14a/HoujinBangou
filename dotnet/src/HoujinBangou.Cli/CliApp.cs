@@ -70,6 +70,7 @@ internal static class CliApp {
               --name は商号又は名称に含まれる文字列（部分一致）。
               --latest-only は過去情報（latest=0）の行を除きます。差分ファイルには、訂正があった法人の履歴が
               まとめて入るため、法人ごとに最新の 1 行だけが欲しいときに使います。
+              読む前に形式を確かめ、一括ファイルでなければ何が違うかを表示して止まります。
               CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 
         check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
@@ -97,6 +98,7 @@ internal static class CliApp {
         Func<string, string?> getEnvironmentVariable,
         Func<HoujinBangouClientOptions, HoujinBangouClient>? clientFactory = null,
         CancellationToken cancellationToken = default) {
+        var outputStarted = false;
         try {
             if (args.Length == 0 || args[0] is "-h" or "--help" or "help") {
                 await stdout.WriteLineAsync(Usage);
@@ -156,8 +158,7 @@ internal static class CliApp {
             } else if (command == "convert") {
                 var file = SinglePositional(parsed, "XML ファイル");
                 parsed.EnsureAllConsumed();
-                await using var fs = File.OpenRead(file);
-                var response = await CorporationXmlParser.ParseAsync(fs, cancellationToken);
+                var response = await ReadResponseFileAsync(file, cancellationToken);
                 if (response.HasNextDivision) {
                     warnings.Add($"このファイルは分割 {response.DivideNumber}/{response.DivideSize} です（全 {response.Count} 件）。");
                 }
@@ -178,6 +179,7 @@ internal static class CliApp {
                 // 最初の 1 件を取ってから書き始める。エラーのときに "[" や見出し行だけを出したり、既存の出力ファイルを空にしたりしない
                 var fetched = await FetchFirstAsync(items, cancellationToken);
                 await using var writer = OpenWriter(outputPath, stdout, bom);
+                outputStarted = true;
                 await OutputWriters.WriteAsync(fetched, format, writer, cancellationToken);
             }
 
@@ -199,6 +201,12 @@ internal static class CliApp {
             return ExitNoAppId;
         } catch (HoujinBangouApiException ex) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            await WriteIncompleteNoteAsync(outputStarted, stderr);
+            return ExitError;
+        } catch (CorporationFileFormatException ex) {
+            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            await stderr.WriteLineAsync(args[0] == "convert" ? ConvertHint : ex.Error == CorporationFileError.Corrupted ? CorruptedHint : NotBulkFileHint);
+            await WriteIncompleteNoteAsync(outputStarted, stderr);
             return ExitError;
         } catch (ArgumentException ex) {
             // .NET が末尾に付ける引数名（ライブラリの内部の名前）は、CLI の利用者には見せない
@@ -207,10 +215,45 @@ internal static class CliApp {
             return ExitUsage;
         } catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Xml.XmlException) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            await WriteIncompleteNoteAsync(outputStarted && ex is not IOException, stderr);
             return ExitError;
         } catch (OperationCanceledException) {
             await stderr.WriteLineAsync("中断しました。");
             return ExitError;
+        }
+    }
+
+    private const string NotBulkFileHint = """
+        国税庁 法人番号公表サイトからダウンロードした全件データか差分データ（zip、または展開した CSV / XML）を指定してください。
+        Excel などで保存し直したファイルは読めません。
+          ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+        法人番号の一覧ファイルは --list で指定します。
+          houjin file <一括ファイル> --list <一覧ファイル>
+        """;
+
+    private const string CorruptedHint = "ファイルが途中で切れているか、壊れている可能性があります。ダウンロードし直してください。";
+
+    private const string ConvertHint = """
+        houjin convert には、Web-API の応答を保存した XML ファイルを指定してください。
+        一括ファイル（zip / CSV / XML）は houjin file で読みます。
+        """;
+
+    /// <summary>書き始めたあとのエラーでは、出力が途中までであることを知らせる。</summary>
+    private static async Task WriteIncompleteNoteAsync(bool outputStarted, TextWriter stderr) {
+        if (outputStarted) {
+            await stderr.WriteLineAsync("注意: 出力は途中までです。使わないでください。");
+        }
+    }
+
+    private static async Task<CorporationsResponse> ReadResponseFileAsync(string path, CancellationToken ct) {
+        await using var fs = File.OpenRead(path);
+        try {
+            return await CorporationXmlParser.ParseAsync(fs, ct);
+        } catch (System.Xml.XmlException ex) {
+            throw CorporationFile.XmlError(ex, Path.GetFileName(path), FileContent.Describe(CorporationFile.ReadHead(path)));
+        } catch (FormatException ex) {
+            var space = char.IsAscii(ex.Message[0]) ? " " : "";
+            throw new CorporationFileFormatException($"{Path.GetFileName(path)} の{space}{ex.Message}", CorporationFileError.NotBulkFile, ex);
         }
     }
 
@@ -307,6 +350,11 @@ internal static class CliApp {
     private static async IAsyncEnumerable<Corporation> ReadFiles(
         List<string> paths, CorporationFileOptions options, Func<Corporation, bool> match,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+        // 取り違えは、大きなファイルを読み終える前に知らせる（それぞれ最初の 1 件だけを読む）
+        foreach (var path in paths) {
+            await CorporationFile.CheckFormatAsync(path, options, ct);
+        }
+
         foreach (var path in paths) {
             await foreach (var c in CorporationFile.ReadAsync(path, options, ct)) {
                 if (match(c)) {

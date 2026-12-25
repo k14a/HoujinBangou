@@ -9,22 +9,31 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from enum import StrEnum
 from os import PathLike
 from pathlib import Path
 from typing import IO
+from xml.etree.ElementTree import ParseError
 
 import defusedxml.ElementTree as SafeET
+from defusedxml.common import DefusedXmlException
 
-from houjin_bangou.errors import HoujinBangouFormatError
+from houjin_bangou import file_content
+from houjin_bangou.errors import BulkFileErrorReason, BulkFileFormatError, HoujinBangouFormatError
 from houjin_bangou.models import FIELD_NAMES, Corporation
 from houjin_bangou.xml_parser import _local, build_corporation, parse_corporation
 
 #: CSV 1 行の列数。
 CSV_COLUMN_COUNT = 30
 
-_DETECT_BYTES = 64 * 1024
+_NOT_BULK = BulkFileErrorReason.NOT_BULK_FILE
+_CORRUPTED = BulkFileErrorReason.CORRUPTED
+
+#: zip の中のデータが壊れているときなどに zipfile が投げる例外（RuntimeError は暗号化された zip）。
+_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
+
 _XML_NAMES = [x for x, _ in FIELD_NAMES]
 _COLUMN = {x: i + 1 for i, x in enumerate(_XML_NAMES)}
 
@@ -55,22 +64,74 @@ def read_file(
     zip の中の CSV・XML はエントリ名の順に読み、署名ファイル（.asc）などは読み飛ばす。
     Shift_JIS 版は JIS 第一・第二水準にない文字が置き換えられているため、``on_csv_encoding`` で警告を出す用途を想定。
     """
-    p = Path(path)
-    encoding = CsvEncoding(csv_encoding)
-    ext = p.suffix.lower()
-    if ext == ".zip":
-        with zipfile.ZipFile(p) as zf:
-            names = sorted(n for n in zf.namelist() if _kind(n) is not None)
-            if not names:
-                raise HoujinBangouFormatError(f"zip の中に CSV / XML ファイルがありません: {p}")
-            for name in names:
-                with zf.open(name) as stream:
-                    yield from _read_stream(stream, name, encoding, on_csv_encoding)
-    elif ext in (".csv", ".xml"):
-        with p.open("rb") as stream:
-            yield from _read_stream(stream, p.name, encoding, on_csv_encoding)
+    for source in _read_sources(Path(path), CsvEncoding(csv_encoding), on_csv_encoding):
+        yield from source
+
+
+def check_file_format(path: str | PathLike[str], *, csv_encoding: CsvEncoding | str = CsvEncoding.AUTO) -> None:
+    """一括ファイルとして読める形式かを調べ、違えば :class:`BulkFileFormatError` を投げる。
+
+    中の CSV・XML ごとに最初の 1 件だけを読むので、大きなファイルでもすぐに終わる
+    （途中の壊れは :func:`read_file` で読むときに分かる）。
+    """
+    for source in _read_sources(Path(path), CsvEncoding(csv_encoding), None):
+        next(source, None)
+
+
+def _read_sources(
+    p: Path, encoding: CsvEncoding, on_csv_encoding: EncodingCallback | None
+) -> Iterator[Iterator[Corporation]]:
+    """ファイル（zip なら中の CSV・XML ごと）を読むイテレーターを順に返す。"""
+    if p.suffix.lower() == ".zip":
+        with _open_zip(p) as zf:
+            for name in _data_entries(zf, p):
+                label = f"{p.name} の中の {name}"
+                try:
+                    stream = zf.open(name)
+                except _ZIP_ERRORS as e:
+                    raise _broken_entry(label) from e
+                with stream:
+                    yield _read_stream(stream, name, label, encoding, on_csv_encoding)
+    elif _kind(p.name) is not None:
+        with p.open("rb") as f:
+            yield _read_stream(f, p.name, p.name, encoding, on_csv_encoding)
     else:
-        raise HoujinBangouFormatError(f"対応していないファイルです（.zip / .csv / .xml を指定してください）: {p}")
+        raise BulkFileFormatError(
+            f"対応していないファイルです（.zip / .csv / .xml を指定してください）: {p}", _NOT_BULK
+        )
+
+
+def _open_zip(p: Path) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(p)
+    except zipfile.BadZipFile as e:
+        content = file_content.describe(file_content.read_head(str(p)))
+        if content == file_content.EMPTY:
+            raise BulkFileFormatError(f"{p.name} は空のファイルです。", _CORRUPTED) from e
+        if content in (file_content.ZIP, file_content.OFFICE):
+            raise BulkFileFormatError(f"{p.name} は zip として読めません（途中で切れています）。", _CORRUPTED) from e
+        detail = "" if content is None else f"中身は「{content}」のようです。"
+        raise BulkFileFormatError(f"{p.name} は zip ではありません。{detail}", _NOT_BULK) from e
+
+
+def _data_entries(zf: zipfile.ZipFile, p: Path) -> list[str]:
+    names = zf.namelist()
+    if "[Content_Types].xml" in names:
+        raise BulkFileFormatError(f"{p.name} の中身は「{file_content.OFFICE}」のようです。", _NOT_BULK)
+    entries = sorted(n for n in names if is_data_entry(n))
+    if entries:
+        return entries
+    if any(n.lower().endswith(".zip") for n in names):
+        raise BulkFileFormatError(
+            f"{p.name} の中に zip が入っています。展開して、中の zip を指定してください。", _NOT_BULK
+        )
+    raise BulkFileFormatError(f"zip の中に CSV / XML ファイルがありません: {p}", _NOT_BULK)
+
+
+def _broken_entry(label: str) -> BulkFileFormatError:
+    return BulkFileFormatError(
+        f"{label} を取り出せません（zip が壊れているか、対応していない圧縮方式です）。", _CORRUPTED
+    )
 
 
 def read_csv(
@@ -81,55 +142,147 @@ def read_csv(
     on_csv_encoding: EncodingCallback | None = None,
 ) -> Iterator[Corporation]:
     """CSV（ヘッダー行なし・30 列）をバイナリストリームから読む。"""
-    enc = CsvEncoding(encoding)
-    head = stream.read(_DETECT_BYTES)
+    return _read_csv(stream, name, name, CsvEncoding(encoding), on_csv_encoding)
+
+
+def _read_csv(
+    stream: IO[bytes], name: str, label: str, enc: CsvEncoding, on_csv_encoding: EncodingCallback | None
+) -> Iterator[Corporation]:
+    try:
+        head = stream.read(file_content.HEAD_BYTES)
+    except _ZIP_ERRORS as e:
+        raise _broken_entry(label) from e
     if enc is CsvEncoding.AUTO:
-        is_sjis = not looks_like_utf8(head, end_of_stream=len(head) < _DETECT_BYTES)
+        is_sjis = not looks_like_utf8(head, end_of_stream=len(head) < file_content.HEAD_BYTES)
     else:
         is_sjis = enc is CsvEncoding.SHIFT_JIS
-    if on_csv_encoding is not None:
-        on_csv_encoding(name, is_sjis)
 
     raw = _PrefixedStream(head, stream)
     text = io.TextIOWrapper(io.BufferedReader(raw, 1 << 16), encoding="cp932" if is_sjis else "utf-8-sig", newline="")
     reader = csv.reader(text, strict=True)
+    first = True
+    line = 0  # 読み終えた最後の行
+
+    def not_csv() -> BulkFileFormatError | None:
+        """最初の行から読めないときは、別のファイルを指定したとみて、中身が何かを伝える。"""
+        content = file_content.describe(head) if first else None
+        if content is None:
+            return None
+        return BulkFileFormatError(f"{label} は CSV ではありません。中身は「{content}」のようです。", _NOT_BULK)
+
     try:
         for row in reader:
+            line = reader.line_num
             if not row or row == [""]:
                 continue  # 空行
-            if len(row) != CSV_COLUMN_COUNT:
-                raise HoujinBangouFormatError(
-                    f"{name} の {reader.line_num} 行目の列数が {len(row)} です（{CSV_COLUMN_COUNT} 列のはず）。"
-                )
-            values = dict(zip(_XML_NAMES, row, strict=True))
-            yield build_corporation(values.get, _CsvLocation(name, reader.line_num))
+            try:
+                c = _from_row(row, label, line)
+            except HoujinBangouFormatError as e:
+                if first:
+                    if error := not_csv():
+                        raise error from None
+                    if kind := _describe_csv(row):
+                        raise BulkFileFormatError(
+                            f"{label} は国税庁の一括ファイルではありません。{kind}のようです。", _NOT_BULK
+                        ) from None
+                raise BulkFileFormatError(str(e), _NOT_BULK if first else _CORRUPTED) from None
+            if first:
+                if on_csv_encoding is not None:
+                    on_csv_encoding(name, is_sjis)
+                first = False
+            yield c
     except csv.Error as e:
-        raise HoujinBangouFormatError(f"{name} の {reader.line_num} 行目を CSV として読めません: {e}") from e
+        raise not_csv() or BulkFileFormatError(
+            f"{label} の {line + 1} 行目を CSV として読めません（ダブルクォートの対応が正しくありません）。",
+            _NOT_BULK if first else _CORRUPTED,
+        ) from e
+    except UnicodeDecodeError as e:
+        encoding_name = "Shift_JIS" if is_sjis else "UTF-8"
+        note = "" if enc is CsvEncoding.AUTO else "（文字コードの指定が違う可能性があります）"
+        raise not_csv() or BulkFileFormatError(
+            f"{label} に {encoding_name} として読めない文字があります{note}。", _CORRUPTED
+        ) from e
+    except _ZIP_ERRORS as e:
+        raise _broken_entry(label) from e
     finally:
         text.detach()
+    if first:
+        raise BulkFileFormatError(f"{label} は空のファイルです。", _CORRUPTED)
 
 
-def read_xml(stream: IO[bytes]) -> Iterator[Corporation]:
+def _from_row(row: list[str], label: str, line: int) -> Corporation:
+    if len(row) != CSV_COLUMN_COUNT:
+        raise HoujinBangouFormatError(
+            f"{label} の {line} 行目の列数が {len(row)} です（{CSV_COLUMN_COUNT} 列のはず）。"
+        )
+    if not file_content.is_thirteen_digits(row[1]):
+        raise HoujinBangouFormatError(f"{label} の {line} 行目 2 列目が 13 桁の法人番号ではありません: {row[1]}")
+    return build_corporation(dict(zip(_XML_NAMES, row, strict=True)).get, _CsvLocation(label, line))
+
+
+def _describe_csv(row: list[str]) -> str | None:
+    """一括ファイルではない CSV の最初の行から、よくある取り違えを見つける。"""
+    if row[0] == "sequenceNumber":
+        return "houjin が出力した CSV"
+    if any(f.strip() in ("法人番号", "corporateNumber") for f in row) or (
+        len(row) == 1 and file_content.is_thirteen_digits(row[0].strip())
+    ):
+        return "法人番号の一覧ファイル"
+    return None
+
+
+def read_xml(stream: IO[bytes], *, name: str = "(stream)") -> Iterator[Corporation]:
     """XML（ルート corporations の直下に corporation が並ぶ形式）をストリームから 1 件ずつ読む。
 
     Web-API 応答のヘッダー要素（lastUpdateDate など）は読み飛ばす。DTD・外部実体は拒否する。
     """
-    events = SafeET.iterparse(stream, events=("start", "end"), forbid_dtd=True)
+    head = b""
     root = None
     depth = 0
-    for event, elem in events:
-        if event == "start":
-            depth += 1
-            if root is None:
-                root = elem
-                if _local(elem.tag) != "corporations":
-                    raise HoujinBangouFormatError(f"ルート要素が corporations ではありません: {_local(elem.tag)}")
-            continue
-        depth -= 1
-        if depth == 1 and root is not None:
-            if _local(elem.tag) == "corporation":
-                yield parse_corporation(elem)
-            root.clear()  # 読み終えた要素を捨ててメモリを抑える
+    first = True
+    try:
+        head = stream.read(file_content.HEAD_BYTES)
+        source = io.BufferedReader(_PrefixedStream(head, stream), 1 << 16)
+        for event, elem in SafeET.iterparse(source, events=("start", "end"), forbid_dtd=True):
+            if event == "start":
+                depth += 1
+                if root is None:
+                    root = elem
+                    if _local(elem.tag) != "corporations":
+                        raise BulkFileFormatError(
+                            f"{name} のルート要素が corporations ではありません: {_local(elem.tag)}", _NOT_BULK
+                        )
+                continue
+            depth -= 1
+            if depth == 1 and root is not None:
+                if _local(elem.tag) == "corporation":
+                    reason = _NOT_BULK if first else _CORRUPTED
+                    try:
+                        c = parse_corporation(elem)
+                    except HoujinBangouFormatError as e:
+                        raise BulkFileFormatError(f"{name} の {e}", reason) from e
+                    if not file_content.is_thirteen_digits(c.corporate_number):
+                        raise BulkFileFormatError(
+                            f"{name} の corporateNumber が 13 桁の法人番号ではありません: {c.corporate_number}", reason
+                        )
+                    yield c
+                    first = False
+                root.clear()  # 読み終えた要素を捨ててメモリを抑える
+    except (ParseError, DefusedXmlException) as e:
+        raise xml_error(e, name, file_content.describe(head) if first else file_content.XML) from e
+    except _ZIP_ERRORS as e:
+        raise _broken_entry(name) from e
+
+
+def xml_error(error: Exception, label: str, content: str | None) -> BulkFileFormatError:
+    """XML として読めなかったときの例外を作る。``content`` は :func:`file_content.describe` の結果。"""
+    if content == file_content.XML:
+        line = error.position[0] if isinstance(error, ParseError) else 1
+        return BulkFileFormatError(f"{label} の {line} 行目付近を XML として読めません。", _CORRUPTED)
+    if content == file_content.EMPTY:
+        return BulkFileFormatError(f"{label} は空のファイルです。", _CORRUPTED)
+    detail = "" if content is None else f"中身は「{content}」のようです。"
+    return BulkFileFormatError(f"{label} は XML ではありません。{detail}", _NOT_BULK)
 
 
 def looks_like_utf8(data: bytes, *, end_of_stream: bool) -> bool:
@@ -156,12 +309,17 @@ def _kind(name: str) -> str | None:
     return ext if ext in (".csv", ".xml") else None
 
 
+def is_data_entry(name: str) -> bool:
+    """zip の中のデータファイルか。macOS が zip に入れる付属ファイル（__MACOSX/、._ で始まる名前）は除く。"""
+    return _kind(name) is not None and not name.startswith("__MACOSX/") and not Path(name).name.startswith("._")
+
+
 def _read_stream(
-    stream: IO[bytes], name: str, encoding: CsvEncoding, on_csv_encoding: EncodingCallback | None
+    stream: IO[bytes], name: str, label: str, encoding: CsvEncoding, on_csv_encoding: EncodingCallback | None
 ) -> Iterator[Corporation]:
     if _kind(name) == ".csv":
-        return read_csv(stream, encoding, name=name, on_csv_encoding=on_csv_encoding)
-    return read_xml(stream)
+        return _read_csv(stream, name, label, encoding, on_csv_encoding)
+    return read_xml(stream, name=label)
 
 
 class _CsvLocation:

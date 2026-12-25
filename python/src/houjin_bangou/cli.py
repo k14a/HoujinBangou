@@ -17,17 +17,24 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date
 from pathlib import Path
 from typing import IO, NoReturn, TextIO
+from xml.etree.ElementTree import ParseError
 
 import httpx
+from defusedxml.common import DefusedXmlException
 
-from houjin_bangou import __version__
-from houjin_bangou.bulk_file import CsvEncoding, read_file
+from houjin_bangou import __version__, file_content
+from houjin_bangou.bulk_file import CsvEncoding, check_file_format, read_file, xml_error
 from houjin_bangou.check_command import CheckUsageError, run_check
 from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient
 from houjin_bangou.codes import CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import is_valid
-from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
+from houjin_bangou.errors import (
+    BulkFileErrorReason,
+    BulkFileFormatError,
+    HoujinBangouApiError,
+    HoujinBangouFormatError,
+)
 from houjin_bangou.list_template import TemplateUsageError, write_template
 from houjin_bangou.models import FIELD_NAMES, Corporation, CorporationsResponse
 from houjin_bangou.number_list import NumberList, NumberListUsageError
@@ -62,6 +69,7 @@ diff: 期間は --from と --to の日を含めて 50 日以内で指定しま�
       国税庁の全件データ（zip）をダウンロードして file で読んでください（file に期間の制限はありません）。
 --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
 file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
+      読む前に形式を確かめ、一括ファイルでなければ何が違うかを表示して止まります。
       CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
        差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
@@ -76,6 +84,21 @@ check: 全件ファイルのうち最新の日付を基準に、その翌日か�
 出典: このツールは国税庁法人番号システム Web-API 機能を利用して情報を取得します。
       取得した情報の内容は国税庁によって保証されたものではありません。
       （{ATTRIBUTION}）
+"""
+
+_NOT_BULK_FILE_HINT = """\
+国税庁 法人番号公表サイトからダウンロードした全件データか差分データ（zip、または展開した CSV / XML）を指定してください。
+Excel などで保存し直したファイルは読めません。
+  ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+法人番号の一覧ファイルは --list で指定します。
+  houjin file <一括ファイル> --list <一覧ファイル>
+"""
+
+_CORRUPTED_HINT = "ファイルが途中で切れているか、壊れている可能性があります。ダウンロードし直してください。\n"
+
+_CONVERT_HINT = """\
+houjin convert には、Web-API の応答を保存した XML ファイルを指定してください。
+一括ファイル（zip / CSV / XML）は houjin file で読みます。
 """
 
 
@@ -372,8 +395,16 @@ def _single_page(fetch: Callable[[], CorporationsResponse], warnings: list[str])
 
 
 def _convert(args: argparse.Namespace, warnings: list[str]) -> Iterator[Corporation]:
-    with open(args.file, "rb") as f:
-        response = parse_response(f)
+    name = Path(args.file).name
+    try:
+        with open(args.file, "rb") as f:
+            response = parse_response(f)
+    except (ParseError, DefusedXmlException) as e:
+        raise xml_error(e, name, file_content.describe(file_content.read_head(args.file))) from e
+    except HoujinBangouFormatError as e:
+        message = str(e)
+        space = " " if message[0].isascii() else ""
+        raise BulkFileFormatError(f"{name} の{space}{message}", BulkFileErrorReason.NOT_BULK_FILE) from e
     if response.has_next_division:
         warnings.append(
             f"このファイルは分割 {response.divide_number}/{response.divide_size} です（全 {response.count} 件）。"
@@ -422,6 +453,9 @@ def _file(
         return not (args.latest_only and not c.latest)
 
     def items() -> Iterator[Corporation]:
+        # 取り違えは、大きなファイルを読み終える前に知らせる（それぞれ最初の 1 件だけを読む）
+        for path in args.files:
+            check_file_format(path, csv_encoding=CsvEncoding(encoding))
         for path in args.files:
             for c in read_file(path, csv_encoding=CsvEncoding(encoding), on_csv_encoding=on_encoding):
                 if match(c):
@@ -475,6 +509,13 @@ def run(
 ) -> int:
     """houjin コマンドを実行して終了コードを返す（テスト用に入出力を差し替えられる）。"""
     parser = build_parser()
+    output_started = False
+
+    def write_incomplete_note() -> None:
+        """書き始めたあとのエラーでは、出力が途中までであることを知らせる。"""
+        if output_started:
+            stderr.write("注意: 出力は途中までです。使わないでください。\n")
+
     try:
         if not argv:
             stdout.write(parser.format_help())
@@ -529,7 +570,9 @@ def run(
                 items = _file(args, number_list, found, stderr)
             # 最初の 1 件を取ってから書き始める。エラーのときに "[" や見出し行だけを出したり、
             # 既存の出力ファイルを空にしたりしない
-            _write(_fetch_first(items), args, stdout)
+            fetched = _fetch_first(items)
+            output_started = True
+            _write(fetched, args, stdout)
         finally:
             for c in clients:
                 c.close()
@@ -547,8 +590,26 @@ def run(
     except MissingAppIdError:
         stderr.write(f"エラー: 環境変数 {APP_ID_ENVIRONMENT_VARIABLE} にアプリケーションIDを設定してください。\n")
         return EXIT_NO_APP_ID
-    except (HoujinBangouApiError, HoujinBangouFormatError, OSError, httpx.HTTPError) as e:
+    except BulkFileFormatError as e:
         stderr.write(f"エラー: {e}\n")
+        if args.command == "convert":
+            stderr.write(_CONVERT_HINT)
+        else:
+            stderr.write(_CORRUPTED_HINT if e.reason is BulkFileErrorReason.CORRUPTED else _NOT_BULK_FILE_HINT)
+        write_incomplete_note()
+        return EXIT_ERROR
+    except OSError as e:
+        stderr.write(f"エラー: {e}\n")
+        return EXIT_ERROR
+    except (
+        HoujinBangouApiError,
+        HoujinBangouFormatError,
+        httpx.HTTPError,
+        ParseError,
+        DefusedXmlException,
+    ) as e:
+        stderr.write(f"エラー: {e}\n")
+        write_incomplete_note()
         return EXIT_ERROR
     except ValueError as e:  # ライブラリ側の引数チェック
         stderr.write(f"エラー: {e}\n")
