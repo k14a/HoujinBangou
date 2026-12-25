@@ -4,7 +4,11 @@ namespace HoujinBangou.Cli;
 internal static class BulkFileCheck {
     private static readonly string[] Extensions = [".zip", ".csv", ".xml"];
 
-    public static async Task<int> RunAsync(ParsedArgs parsed, TextWriter stdout, TextWriter stderr, CancellationToken ct) {
+    /// <summary>API にあってファイルにない行のうち、画面に出す件数の上限。</summary>
+    private const int MaxMissingRows = 5;
+
+    public static async Task<int> RunAsync(
+        ParsedArgs parsed, TextWriter stdout, TextWriter stderr, Func<int, HoujinBangouClient> createClient, CancellationToken ct) {
         if (parsed.Positionals.Count == 0) {
             throw new UsageException("一括ファイルか、一括ファイルを置いたフォルダを指定してください。");
         }
@@ -13,7 +17,12 @@ internal static class BulkFileCheck {
         var until = CliApp.ParseDate(parsed.Get("--until"), "--until");
         var allDateOption = CliApp.ParseDate(parsed.Get("--all-date"), "--all-date");
         var verify = parsed.Has("--verify");
+        var api = parsed.Has("--api");
+        var intervalMs = CliApp.ParseInt(parsed.Get("--interval"), "--interval", CliApp.DefaultIntervalMs, min: 0);
         parsed.EnsureAllConsumed();
+
+        // アプリケーションID がないときは、ファイルを調べ始める前にエラーにする
+        using var client = api ? createClient(intervalMs) : null;
 
         var files = new List<BulkFileName>();
         foreach (var path in CollectPaths(parsed.Positionals)) {
@@ -74,13 +83,9 @@ internal static class BulkFileCheck {
         if (verify) {
             await stdout.WriteLineAsync("中身の確認:");
             var options = new CorporationFileOptions();
-            // 同じフォルダにある同じ一括ファイルの分割（_01, _02 …）はまとめて読む
-            var groups = files
-                .Where(f => f.Kind == BulkFileKind.Diff ? f.Date > allDate && f.Date <= untilDate : f.Date == allDate)
-                .GroupBy(f => (Dir: Path.GetDirectoryName(Path.GetFullPath(f.Path)), f.Kind, f.Date, f.Area))
-                .OrderBy(g => g.Key.Kind).ThenBy(g => g.Key.Date).ThenBy(g => g.Key.Dir, StringComparer.Ordinal);
+            var groups = GroupParts(files.Where(f => f.Kind == BulkFileKind.Diff ? f.Date > allDate && f.Date <= untilDate : f.Date == allDate));
             foreach (var group in groups) {
-                var label = string.Join(", ", group.OrderBy(f => f.Part ?? 0).Select(f => f.Path));
+                var label = string.Join(", ", group.Select(f => f.Path));
                 BulkFileVerification v;
                 try {
                     v = await BulkFileVerifier.VerifyAsync(group, options, verifySignature: true, ct);
@@ -101,7 +106,105 @@ internal static class BulkFileCheck {
             }
         }
 
+        if (client is not null) {
+            ok &= await CompareWithApiAsync(
+                client, GroupParts(diffFiles.Where(f => f.Date > allDate && f.Date <= untilDate)), intervalMs, stdout, ct);
+        }
+
         return ok ? CliApp.ExitOk : CliApp.ExitError;
+    }
+
+    /// <summary>同じフォルダにある同じ一括ファイルの分割（_01, _02 …）をまとめる。</summary>
+    private static List<List<BulkFileName>> GroupParts(IEnumerable<BulkFileName> files)
+        => files
+            .GroupBy(f => (Dir: Path.GetDirectoryName(Path.GetFullPath(f.Path)), f.Kind, f.Date, f.Area))
+            .OrderBy(g => g.Key.Kind).ThenBy(g => g.Key.Date).ThenBy(g => g.Key.Dir, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(f => f.Part ?? 0).ToList())
+            .ToList();
+
+    /// <summary>差分ファイルごとに、同じ日の /diff の行がすべて入っているかを調べる。</summary>
+    private static async Task<bool> CompareWithApiAsync(
+        HoujinBangouClient client, List<List<BulkFileName>> groups, int intervalMs, TextWriter stdout, CancellationToken ct) {
+        await stdout.WriteLineAsync("API との突き合わせ:");
+        if (groups.Count == 0) {
+            await stdout.WriteLineAsync("  突き合わせる差分ファイルがありません。");
+            return true;
+        }
+
+        var ok = true;
+        var first = true;
+        // 同じ日の差分が複数あっても（Unicode 版と XML 版など）、API からの取得は 1 日 1 回にする
+        foreach (var day in groups.GroupBy(g => g[0].Date)) {
+            if (!first && intervalMs > 0) {
+                await Task.Delay(intervalMs, ct);
+            }
+
+            first = false;
+            var (lastUpdateDate, apiRows) = await FetchDiffAsync(client, day.Key, intervalMs, ct);
+            foreach (var group in day) {
+                var label = string.Join(", ", group.Select(f => f.Path));
+                if (lastUpdateDate is { } last && last < day.Key) {
+                    ok = false;
+                    await stdout.WriteLineAsync($"  NG  {label}（API にはまだ {Format(last)} の分までしかないため、比べられません）");
+                    continue;
+                }
+
+                var fileRows = new List<Corporation>();
+                try {
+                    foreach (var file in group) {
+                        await foreach (var c in CorporationFile.ReadAsync(file.Path, null, ct)) {
+                            fileRows.Add(c);
+                        }
+                    }
+                } catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or System.Xml.XmlException) {
+                    ok = false;
+                    await stdout.WriteLineAsync($"  NG  {label}（読めません: {ex.Message}）");
+                    continue;
+                }
+
+                var result = DiffFileComparison.Compare(fileRows, apiRows);
+                var counts = $"ファイル {Count(result.FileRowCount)} 行、API {Count(result.ApiRowCount)} 行";
+                var onlyInFile = result.OnlyInFile.Count == 0
+                    ? ""
+                    : $"、ファイルだけにある {Count(result.OnlyInFile.Count)} 行はあとから訂正されたとみられます";
+                if (result.IsComplete) {
+                    await stdout.WriteLineAsync($"  OK  {label}（{counts}{onlyInFile}）");
+                    continue;
+                }
+
+                ok = false;
+                await stdout.WriteLineAsync($"  NG  {label}（{counts}{onlyInFile}）");
+                await stdout.WriteLineAsync($"      API にある {Count(result.MissingFromFile.Count)} 行がファイルにありません:");
+                foreach (var c in result.MissingFromFile.Take(MaxMissingRows)) {
+                    var changeDate = c.ChangeDate is { } d ? Format(d) : "なし";
+                    await stdout.WriteLineAsync($"        法人番号 {c.CorporateNumber}（処理区分 {c.Process}、変更年月日 {changeDate}）");
+                }
+
+                if (result.MissingFromFile.Count > MaxMissingRows) {
+                    await stdout.WriteLineAsync($"        ほか {Count(result.MissingFromFile.Count - MaxMissingRows)} 行");
+                }
+            }
+        }
+
+        return ok;
+    }
+
+    /// <summary>1 日分の /diff を、分割をたどってすべて取得する。</summary>
+    private static async Task<(DateOnly? LastUpdateDate, List<Corporation> Rows)> FetchDiffAsync(
+        HoujinBangouClient client, DateOnly date, int intervalMs, CancellationToken ct) {
+        var response = await client.GetDiffAsync(new DiffQuery { From = date, To = date }, ct);
+        var lastUpdateDate = response.LastUpdateDate;
+        var rows = response.Corporations.ToList();
+        while (response.HasNextDivision) {
+            if (intervalMs > 0) {
+                await Task.Delay(intervalMs, ct);
+            }
+
+            response = await client.GetDiffAsync(new DiffQuery { From = date, To = date, Divide = response.DivideNumber + 1 }, ct);
+            rows.AddRange(response.Corporations);
+        }
+
+        return (lastUpdateDate, rows);
     }
 
     private static string SignatureLabel(IReadOnlyList<SignatureCheck> signatures) {

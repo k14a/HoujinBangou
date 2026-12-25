@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import argparse
 import os
+import time
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
 from typing import TextIO
 from xml.etree.ElementTree import ParseError
 
+from houjin_bangou.bulk_file import read_file
 from houjin_bangou.bulk_files import (
     DIFF_RETENTION_DAYS,
     BulkFileKind,
@@ -23,10 +25,16 @@ from houjin_bangou.bulk_files import (
     is_diff_provided_on,
     verify_bulk_file,
 )
+from houjin_bangou.client import HoujinBangouClient
+from houjin_bangou.comparison import compare_diff_file
 from houjin_bangou.errors import HoujinBangouFormatError
+from houjin_bangou.models import Corporation
+from houjin_bangou.queries import DiffQuery
 from houjin_bangou.signature import SignatureCheck, SignatureStatus
 
 _EXTENSIONS = (".zip", ".csv", ".xml")
+#: API にあってファイルにない行のうち、画面に出す件数の上限。
+_MAX_MISSING_ROWS = 5
 _JST = timezone(timedelta(hours=9))
 
 
@@ -34,8 +42,12 @@ class CheckUsageError(Exception):
     """引数の誤り（終了コード 2）。"""
 
 
-def run_check(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> bool:
+def run_check(
+    args: argparse.Namespace, stdout: TextIO, stderr: TextIO, create_client: Callable[[], HoujinBangouClient]
+) -> bool:
     """差分がそろっていて中身にも問題がなければ True。"""
+    # アプリケーションID がないときは、ファイルを調べ始める前にエラーにする
+    client = create_client() if args.api else None
     today: date = args.today or datetime.now(_JST).date()
     files: list[BulkFileName] = []
     for path in _collect_paths(args.paths):
@@ -96,14 +108,7 @@ def run_check(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> bool:
         targets = [
             f for f in files if (all_date < f.date <= until if f.kind is BulkFileKind.DIFF else f.date == all_date)
         ]
-
-        # 同じフォルダにある同じ一括ファイルの分割（_01, _02 …）はまとめて読む
-        def key(f: BulkFileName) -> tuple[int, date, str, str]:
-            kind_order = 0 if f.kind is BulkFileKind.ALL else 1
-            return (kind_order, f.date, os.path.dirname(os.path.abspath(f.path)), f.area or "")
-
-        for _, group_iter in groupby(sorted(targets, key=key), key=key):
-            group = sorted(group_iter, key=lambda f: f.part or 0)
+        for group in _group_parts(targets):
             label = ", ".join(f.path for f in group)
             try:
                 v: BulkFileVerification = verify_bulk_file(group)
@@ -118,7 +123,83 @@ def run_check(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> bool:
                 stdout.write(f"  NG  {label}（{v.row_count:,} 行、問題 {v.problem_count:,} 件）\n")
                 for p in v.problems:
                     stdout.write(f"      {p}\n")
+    if client is not None:
+        groups = _group_parts(f for f in diff_files if all_date < f.date <= until)
+        ok = _compare_with_api(client, groups, args.interval / 1000, stdout) and ok
     return ok
+
+
+def _group_parts(files: Iterable[BulkFileName]) -> list[list[BulkFileName]]:
+    """同じフォルダにある同じ一括ファイルの分割（_01, _02 …）をまとめる。"""
+
+    def key(f: BulkFileName) -> tuple[int, date, str, str]:
+        kind_order = 0 if f.kind is BulkFileKind.ALL else 1
+        return (kind_order, f.date, os.path.dirname(os.path.abspath(f.path)), f.area or "")
+
+    return [sorted(group, key=lambda f: f.part or 0) for _, group in groupby(sorted(files, key=key), key=key)]
+
+
+def _compare_with_api(
+    client: HoujinBangouClient, groups: list[list[BulkFileName]], interval: float, stdout: TextIO
+) -> bool:
+    """差分ファイルごとに、同じ日の /diff の行がすべて入っているかを調べる。"""
+    stdout.write("API との突き合わせ:\n")
+    if not groups:
+        stdout.write("  突き合わせる差分ファイルがありません。\n")
+        return True
+
+    ok = True
+    # 同じ日の差分が複数あっても（Unicode 版と XML 版など）、API からの取得は 1 日 1 回にする
+    for i, (day, day_groups) in enumerate(groupby(groups, key=lambda g: g[0].date)):
+        if i > 0 and interval > 0:
+            time.sleep(interval)
+        last_update_date, api_rows = _fetch_diff(client, day, interval)
+        for group in day_groups:
+            label = ", ".join(f.path for f in group)
+            if last_update_date is not None and last_update_date < day:
+                ok = False
+                stdout.write(f"  NG  {label}（API にはまだ {last_update_date} の分までしかないため、比べられません）\n")
+                continue
+            try:
+                file_rows = [c for f in group for c in read_file(f.path)]
+            except (OSError, zipfile.BadZipFile, HoujinBangouFormatError, ParseError) as e:
+                ok = False
+                stdout.write(f"  NG  {label}（読めません: {e}）\n")
+                continue
+
+            result = compare_diff_file(file_rows, api_rows)
+            counts = f"ファイル {result.file_row_count:,} 行、API {result.api_row_count:,} 行"
+            if result.only_in_file:
+                counts += f"、ファイルだけにある {len(result.only_in_file):,} 行はあとから訂正されたとみられます"
+            if result.is_complete:
+                stdout.write(f"  OK  {label}（{counts}）\n")
+                continue
+
+            ok = False
+            missing = result.missing_from_file
+            stdout.write(f"  NG  {label}（{counts}）\n")
+            stdout.write(f"      API にある {len(missing):,} 行がファイルにありません:\n")
+            for c in missing[:_MAX_MISSING_ROWS]:
+                stdout.write(
+                    f"        法人番号 {c.corporate_number}"
+                    f"（処理区分 {c.process}、変更年月日 {c.change_date or 'なし'}）\n"
+                )
+            if len(missing) > _MAX_MISSING_ROWS:
+                stdout.write(f"        ほか {len(missing) - _MAX_MISSING_ROWS:,} 行\n")
+    return ok
+
+
+def _fetch_diff(client: HoujinBangouClient, day: date, interval: float) -> tuple[date | None, list[Corporation]]:
+    """1 日分の /diff を、分割をたどってすべて取得する。"""
+    response = client.get_diff(DiffQuery(from_date=day, to_date=day))
+    last_update_date = response.last_update_date
+    rows = list(response.corporations)
+    while response.has_next_division:
+        if interval > 0:
+            time.sleep(interval)
+        response = client.get_diff(DiffQuery(from_date=day, to_date=day, divide=response.divide_number + 1))
+        rows.extend(response.corporations)
+    return last_update_date, rows
 
 
 def _signature_label(signatures: tuple[SignatureCheck, ...]) -> str:

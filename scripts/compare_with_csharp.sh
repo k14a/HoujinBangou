@@ -56,6 +56,9 @@ touch "$tmp/c/00_zenkoku_all_20261130.zip" "$tmp/c/diff_20261201.zip" "$tmp/c/di
 check_text "$tmp/c" --today 2026-12-15
 check_text "$tmp/c" --today 2027-01-20 --until 2027-01-19
 check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --verify
+# --api は、API を呼ばずに終わる場合（突き合わせるファイルがない、アプリケーションID がない）だけを比べる
+HOUJIN_BANGOU_APP_ID=dummy check_text "$tmp/c" --all-date 2026-12-10 --until 2026-12-11 --api
+HOUJIN_BANGOU_APP_ID='' check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --api
 
 # 法人番号の一覧ファイル（--list）。標準エラーの文言も含めてバイト単位で比べる
 check_list() {
