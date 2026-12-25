@@ -22,7 +22,7 @@ internal static class CliApp {
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--force", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -31,6 +31,8 @@ internal static class CliApp {
         使い方:
           houjin num <法人番号>... [--history]
           houjin num --list <一覧ファイル> [--column <列名>] [--history]
+          houjin template <雛形.csv|.tsv|.json> [--force]
+                                              (--list に渡す一覧ファイルの雛形を作る。ID不要)
           houjin diff --from <YYYY-MM-DD> --to <YYYY-MM-DD> [--address <コード>] [--kind <01..04,...>] [--all | --divide <n>]
           houjin name <商号又は名称> [--mode prefix|partial] [--target fuzzy|exact|english]
                       [--address <コード>] [--kind <01..04,...>] [--history] [--exclude-closed]
@@ -56,6 +58,7 @@ internal static class CliApp {
         --list: 法人番号の一覧ファイル（.csv / .tsv / .json）を読み、まとめて取得します（num と file で使えます）。
               --column は法人番号の列名（JSON ではキー）。省略すると corporateNumber か 法人番号 の列を使います。
               法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON は、列名なしで読めます。
+              雛形は houjin template で作れます（既存のファイルは --force がなければ上書きしません）。
               正しくない値、重複、見つからない法人番号は標準エラーに出力します。
         diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
         --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
@@ -107,6 +110,10 @@ internal static class CliApp {
 
             if (command == "check") {
                 return await BulkFileCheck.RunAsync(parsed, stdout, stderr, cancellationToken);
+            }
+
+            if (command == "template") {
+                return await ListTemplate.RunAsync(parsed, stdout, cancellationToken);
             }
 
             var format = ParseFormat(parsed.Get("-f", "--format"));
@@ -188,7 +195,7 @@ internal static class CliApp {
         } catch (ArgumentException ex) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitUsage;
-        } catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or FormatException or System.Xml.XmlException) {
+        } catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Xml.XmlException) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitError;
         } catch (OperationCanceledException) {

@@ -106,6 +106,15 @@ houjin num --list customers.csv --column 法人番号 -f csv -o result.csv      
 houjin file 00_zenkoku_all_20261130.zip --list customers.csv -f csv -o result.csv  # 全件データ（件数の上限なし、ID不要）
 ```
 
+一覧ファイルの雛形は `houjin template` で作れます。
+
+```sh
+houjin template customers.csv   # 見出しと記入例の入った雛形を作る（.csv / .tsv / .json、ID不要）
+```
+
+- 雛形の列は `法人番号` と `取引先名`（控え。取得には使いません）です。列は自由に増やせます。既存のファイルは `--force` がなければ上書きしません。
+- Excel で編集するときは、法人番号の列の表示形式を「文字列」にしてから入力してください。そのままだと `7.00001E+12` のように保存され、番号が失われます
+  （読み込むときに「正しくない値」として知らせます）。
 - 一覧ファイルの形式は拡張子（`.csv` / `.tsv` / `.json`）で決めます。文字コードは UTF-8・Shift_JIS・UTF-16（BOM 付き）を自動判定します。
 - `--column` は法人番号の列名（JSON ではキー）です。省略すると `corporateNumber` か `法人番号` の列を使います。
   法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON（`["7000012050002", …]`）は、列名なしで読めます。

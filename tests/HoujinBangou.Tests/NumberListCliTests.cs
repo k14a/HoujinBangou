@@ -247,4 +247,49 @@ public sealed class NumberListCliTests : IDisposable {
         }
         Assert.Equal("7000012050002\n", await File.ReadAllTextAsync(path));
     }
+
+    [Theory]
+    [InlineData("a.csv", true)]
+    [InlineData("a.TSV", true)]
+    [InlineData("a.json", false)]
+    public async Task Template_can_be_used_as_list_without_column(string name, bool bom) {
+        var path = Path.Combine(this._dir, name);
+        var (exit, output, err) = await Run(["template", path]);
+
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Equal("", err);
+        Assert.Contains(path, output);
+        Assert.Equal(bom, output.Contains("Excel"));
+        Assert.Equal(bom, (await File.ReadAllBytesAsync(path))[0] == 0xEF);
+
+        var handler = new FakeHandler().RespondXml("api/num.xml");
+        (exit, output, err) = await Run(["num", "--list", path], handler);
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Equal("", err);
+        Assert.Equal(["7000012050002"], Numbers(output));
+    }
+
+    [Fact]
+    public async Task Template_does_not_overwrite_without_force() {
+        var path = this.Write("a.csv", "記入済み");
+
+        var (exit, _, err) = await Run(["template", path]);
+        Assert.Equal(CliApp.ExitUsage, exit);
+        Assert.Contains("--force", err);
+        Assert.Equal("記入済み", await File.ReadAllTextAsync(path));
+
+        (exit, _, _) = await Run(["template", path, "--force"]);
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.StartsWith("法人番号,取引先名\r\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task Template_usage_errors() {
+        string[][] cases = [["template"], ["template", "a.csv", "b.csv"], ["template", "a.xlsx"], ["template", "a.csv", "--unknown", "x"]];
+        foreach (var args in cases) {
+            var (exit, _, _) = await Run(args);
+            Assert.Equal(CliApp.ExitUsage, exit);
+        }
+        Assert.False(File.Exists("a.csv"));
+    }
 }
