@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "houjin-bangou"
-version = "0.1.0"
+dynamic = ["version"]
 description = "国税庁 法人番号システム Web-API (Ver.4) と一括ダウンロードファイルを扱う Python ライブラリと CLI"
 readme = "README.md"
 license = "MIT"
@@ -28,6 +28,9 @@ houjin = "houjin_bangou.cli:main"
 
 [project.urls]
 Repository = "https://github.com/k14a/HoujinBangou"
+
+[tool.hatch.version]
+path = "src/houjin_bangou/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/houjin_bangou"]

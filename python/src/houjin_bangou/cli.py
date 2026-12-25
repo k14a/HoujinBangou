@@ -25,7 +25,7 @@ from defusedxml.common import DefusedXmlException
 from houjin_bangou import __version__, file_content
 from houjin_bangou.bulk_file import CsvEncoding, check_file_format, read_file, xml_error
 from houjin_bangou.check_command import CheckUsageError, run_check
-from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient
+from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient, HoujinBangouRetry
 from houjin_bangou.codes import CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import is_valid
@@ -78,6 +78,9 @@ check: 全件ファイルのうち最新の日付を基準に、その翌日か�
        （1 日分につき 2 回ほど API を呼びます）。あとから訂正された法人の行は API では新しい日付に移るので、
        ファイルのほうが行が多くても問題ありません。
        差分がそろっていない、または中身に問題があると終了コード 1 になります。
+
+通信の失敗と HTTP 5xx のときは、2 秒・4 秒・8 秒と間隔を延ばして 3 回まで再試行します。
+アクセス制限（HTTP 403）のときは再試行しません。
 
 アプリケーションIDは環境変数 {APP_ID_ENVIRONMENT_VARIABLE} から読みます。
 
@@ -536,12 +539,19 @@ def run(
         warnings: list[str] = []
         clients: list[HoujinBangouClient] = []
 
+        def notify_retry(r: HoujinBangouRetry) -> None:
+            stderr.write(
+                f"注意: {_error_message(r.error)} {r.delay:g} 秒後に再試行します（{r.attempt}/{r.max_retries}）。\n"
+            )
+            stderr.flush()
+
         def create_client() -> HoujinBangouClient:
             app_id = (getenv(APP_ID_ENVIRONMENT_VARIABLE) or "").strip()
             if not app_id:
                 raise MissingAppIdError
             interval = args.interval / 1000
             c = (client_factory or _default_client)(app_id, interval)
+            c.on_retry = notify_retry
             clients.append(c)
             return c
 
@@ -608,7 +618,7 @@ def run(
         ParseError,
         DefusedXmlException,
     ) as e:
-        stderr.write(f"エラー: {e}\n")
+        stderr.write(f"エラー: {_error_message(e)}\n")
         write_incomplete_note()
         return EXIT_ERROR
     except ValueError as e:  # ライブラリ側の引数チェック
@@ -617,6 +627,12 @@ def run(
     except KeyboardInterrupt:
         stderr.write("中断しました。\n")
         return EXIT_ERROR
+
+
+def _error_message(error: Exception) -> str:
+    if isinstance(error, httpx.TimeoutException):
+        return "法人番号Web-APIから時間内に応答がありませんでした。"
+    return str(error)
 
 
 def _default_client(app_id: str, interval: float) -> HoujinBangouClient:

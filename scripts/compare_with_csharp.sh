@@ -66,6 +66,7 @@ check_list() {
   $PY "$@" >"$tmp/py" 2>&1; local b=$?
   if cmp -s "$tmp/cs" "$tmp/py" && [[ $a == "$b" ]]; then echo "OK    $*"; else echo "DIFF  $* (exit $a / $b)"; fail=1; fi
 }
+check_list --version
 printf '名称,法人番号\n"a, b",1000020112071\nb,7.00001E+12\n"c\nc",8000012050002\nd,\ne,1000020112071\n\nf,7000012050002\ng\nh,1000013050031\n' >"$tmp/list.csv"
 iconv -f UTF-8 -t CP932 "$tmp/list.csv" >"$tmp/list_sjis.csv"
 tr ',' '\t' <"$tmp/list.csv" | iconv -f UTF-8 -t UTF-16 >"$tmp/list_utf16.tsv"

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>HoujinBangou</RootNamespace>
     <PackageId>HoujinBangou</PackageId>
     <Description>国税庁 法人番号システム Web-API (Ver.4) の .NET クライアント / .NET client for the Japanese Corporate Number (Houjin Bangou) Web-API.</Description>

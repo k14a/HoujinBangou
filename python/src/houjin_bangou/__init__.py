@@ -18,7 +18,7 @@ from houjin_bangou.bulk_files import (
     verify_bulk_file,
 )
 from houjin_bangou.changes import CorporationChange, group_changes
-from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, app_id_from_env
+from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, HoujinBangouRetry, app_id_from_env
 from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory, get_category
 from houjin_bangou.comparison import DiffFileComparisonResult, compare_diff_file
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
@@ -82,6 +82,7 @@ __all__ = [
     "HoujinBangouApiErrorDetail",
     "HoujinBangouClient",
     "HoujinBangouFormatError",
+    "HoujinBangouRetry",
     "NameQuery",
     "NameSearchMode",
     "NameSearchTarget",

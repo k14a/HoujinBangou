@@ -9,7 +9,7 @@ import asyncio
 import os
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from types import TracebackType
 from typing import TypeVar
@@ -33,6 +33,12 @@ MAX_NUMBERS_PER_REQUEST = 10
 #: 一度に指定できる法人種別の最大件数。
 MAX_KINDS = 4
 
+#: 一時的な失敗のときに再試行する回数の上限（リクエスト 1 回あたり）の既定値。
+DEFAULT_MAX_RETRIES = 3
+
+#: 最初の再試行までの待ち時間（秒）の既定値。2 回目からは倍に延ばす。
+DEFAULT_RETRY_DELAY = 2.0
+
 _XML_RESPONSE_TYPE = "12"
 
 Query = list[tuple[str, str]]
@@ -47,6 +53,20 @@ def app_id_from_env(variable: str = APP_ID_ENVIRONMENT_VARIABLE) -> str:
     return value
 
 
+@dataclass(frozen=True)
+class HoujinBangouRetry:
+    """これから行う再試行の内容。"""
+
+    attempt: int
+    """何回目の再試行か（1 から）。"""
+    max_retries: int
+    """再試行の回数の上限。"""
+    delay: float
+    """再試行までの待ち時間（秒）。"""
+    error: Exception
+    """再試行の原因になった例外。"""
+
+
 class _ClientBase:
     """同期版・非同期版で共通の、リクエストの組み立てと応答の解釈。"""
 
@@ -57,14 +77,34 @@ class _ClientBase:
         base_url: str = DEFAULT_BASE_URL,
         api_version: int = 4,
         division_interval: float = 0.0,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY,
+        on_retry: Callable[[HoujinBangouRetry], None] | None = None,
     ) -> None:
         if not application_id or not application_id.strip():
             raise ValueError("アプリケーションIDが空です。")
+        if max_retries < 0:
+            raise ValueError("再試行の回数は 0 以上を指定してください。")
+        if retry_delay < 0:
+            raise ValueError("再試行までの待ち時間は 0 以上を指定してください。")
         self._application_id = application_id.strip()
         self._base_url = base_url if base_url.endswith("/") else base_url + "/"
         self._api_version = api_version
         self.division_interval = division_interval
         """分割ファイルを続けて取得するときのリクエスト間隔（秒）。既定は 0。"""
+        self.max_retries = max_retries
+        """一時的な失敗のときに再試行する回数の上限（リクエスト 1 回あたり）。既定は 3。0 なら再試行しない。
+
+        再試行するのは、接続の失敗・切断・タイムアウトと HTTP 5xx だけ。
+        アクセス制限（HTTP 403）や条件の誤り（HTTP 400）などは、繰り返しても直らないので再試行しない。
+        """
+        self.retry_delay = retry_delay
+        """最初の再試行までの待ち時間（秒）。既定は 2。2 回目からは倍に延ばす（2 秒、4 秒、8 秒）。
+
+        ``division_interval`` のほうが長ければ、そちらを使う。
+        """
+        self.on_retry = on_retry
+        """再試行の前（待ち始める前）に呼ばれる。ログや画面への表示に使う。"""
 
     @classmethod
     def from_env(cls: type[_Self], variable: str = APP_ID_ENVIRONMENT_VARIABLE, **kwargs: object) -> _Self:
@@ -134,6 +174,15 @@ class _ClientBase:
         q.append(("divide", str(query.divide)))
         return q
 
+    def _before_retry(self, attempt: int, error: Exception) -> float | None:
+        """再試行するなら待ち時間（秒）を、しないなら None を返す。"""
+        if attempt > self.max_retries or not _is_transient(error):
+            return None
+        delay = max(self.retry_delay * 2 ** (attempt - 1), self.division_interval)
+        if self.on_retry is not None:
+            self.on_retry(HoujinBangouRetry(attempt, self.max_retries, delay, error))
+        return delay
+
     @staticmethod
     def _handle(response: httpx.Response) -> CorporationsResponse:
         if not response.is_success:
@@ -157,9 +206,18 @@ class HoujinBangouClient(_ClientBase):
         api_version: int = 4,
         division_interval: float = 0.0,
         timeout: float = 30.0,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY,
+        on_retry: Callable[[HoujinBangouRetry], None] | None = None,
     ) -> None:
         super().__init__(
-            application_id, base_url=base_url, api_version=api_version, division_interval=division_interval
+            application_id,
+            base_url=base_url,
+            api_version=api_version,
+            division_interval=division_interval,
+            max_retries=max_retries,
+            retry_delay=retry_delay,
+            on_retry=on_retry,
         )
         self._owns_http = http_client is None
         self._http = http_client or httpx.Client(timeout=timeout)
@@ -211,7 +269,17 @@ class HoujinBangouClient(_ClientBase):
                 time.sleep(self.division_interval)
 
     def _send(self, endpoint: str, query: Query) -> CorporationsResponse:
-        return self._handle(self._http.get(self.build_url(endpoint, query)))
+        url = self.build_url(endpoint, query)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._handle(self._http.get(url))
+            except (httpx.TransportError, HoujinBangouApiError) as e:
+                delay = self._before_retry(attempt, e)
+                if delay is None:
+                    raise
+            time.sleep(delay)
 
 
 class AsyncHoujinBangouClient(_ClientBase):
@@ -226,9 +294,18 @@ class AsyncHoujinBangouClient(_ClientBase):
         api_version: int = 4,
         division_interval: float = 0.0,
         timeout: float = 30.0,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY,
+        on_retry: Callable[[HoujinBangouRetry], None] | None = None,
     ) -> None:
         super().__init__(
-            application_id, base_url=base_url, api_version=api_version, division_interval=division_interval
+            application_id,
+            base_url=base_url,
+            api_version=api_version,
+            division_interval=division_interval,
+            max_retries=max_retries,
+            retry_delay=retry_delay,
+            on_retry=on_retry,
         )
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(timeout=timeout)
@@ -287,7 +364,29 @@ class AsyncHoujinBangouClient(_ClientBase):
                 await asyncio.sleep(self.division_interval)
 
     async def _send(self, endpoint: str, query: Query) -> CorporationsResponse:
-        return self._handle(await self._http.get(self.build_url(endpoint, query)))
+        url = self.build_url(endpoint, query)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._handle(await self._http.get(url))
+            except (httpx.TransportError, HoujinBangouApiError) as e:
+                delay = self._before_retry(attempt, e)
+                if delay is None:
+                    raise
+            await asyncio.sleep(delay)
+
+
+def _is_transient(error: Exception) -> bool:
+    """時間をおけば直る可能性がある失敗か。
+
+    HTTP 403 は短時間の大量アクセスによる制限なので、再試行で悪化させないように除く。
+    """
+    if isinstance(error, HoujinBangouApiError):
+        return error.status_code >= 500
+    return isinstance(error, httpx.TransportError) and not isinstance(
+        error, (httpx.UnsupportedProtocol, httpx.LocalProtocolError)
+    )
 
 
 def create_api_error(status_code: int, body: bytes) -> HoujinBangouApiError:

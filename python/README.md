@@ -36,10 +36,16 @@ with HoujinBangouClient.from_env() as client:  # 環境変数 HOUJIN_BANGOU_APP_
 非同期版の `AsyncHoujinBangouClient` もあります（`async with` / `async for` で使う）。
 API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api_message`・`errors`）になります。1 回の応答に複数のエラーが入ることがあり、すべては `errors` で取れます（`error_code`・`api_message` は最初のもの）。メッセージにアプリケーションID は含めません。
 
-## CLI のインストール
+接続の失敗・切断・タイムアウトと HTTP 5xx のときは、2 秒・4 秒・8 秒と間隔を延ばして 3 回まで再試行します。`max_retries`（0 で再試行しない）と `retry_delay` で変えられ、`on_retry` で再試行のたびに通知を受け取れます。HTTP 403（アクセス制限）などの 4xx は再試行しません。
+
+## インストール
+
+PyPI には公開していません。[Releases](https://github.com/k14a/HoujinBangou/releases) から `.whl` をダウンロードして入れます（ライブラリと CLI の両方が入ります）。
+リポジトリが非公開なので、[GitHub CLI](https://cli.github.com/) でログインしてからダウンロードするのが簡単です。
 
 ```sh
-pip install -e .   # PyPI は未公開。python/ フォルダで実行すると houjin コマンドが入る
+gh release download v0.1.0 -R k14a/HoujinBangou -p '*.whl'
+pip install houjin_bangou-0.1.0-py3-none-any.whl
 ```
 
 ## その他の機能

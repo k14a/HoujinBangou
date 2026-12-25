@@ -29,15 +29,24 @@ class FakeApi:
         self._responses.append(lambda _: httpx.Response(status, content=body))
         return self
 
+    def fail(self, error: Exception) -> FakeApi:
+        def respond(_: httpx.Request) -> httpx.Response:
+            raise error
+
+        self._responses.append(respond)
+        return self
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if not self._responses:
             raise AssertionError(f"想定外のリクエスト: {request.url}")
         return self._responses.pop(0)(request)
 
-    def client(self, app_id: str = "TESTAPPID0001", interval: float = 0.0) -> HoujinBangouClient:
+    def client(self, app_id: str = "TESTAPPID0001", interval: float = 0.0, max_retries: int = 0) -> HoujinBangouClient:
         http = httpx.Client(transport=httpx.MockTransport(self.handler))
-        return HoujinBangouClient(app_id, http_client=http, division_interval=interval)
+        return HoujinBangouClient(
+            app_id, http_client=http, division_interval=interval, max_retries=max_retries, retry_delay=0.0
+        )
 
     def query(self, index: int = -1) -> dict[str, str]:
         return dict(parse_qsl(urlsplit(str(self.requests[index].url)).query, keep_blank_values=True))

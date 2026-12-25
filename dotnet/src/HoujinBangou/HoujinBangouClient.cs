@@ -36,6 +36,14 @@ public sealed class HoujinBangouClient : IDisposable {
         if (string.IsNullOrWhiteSpace(options.ApplicationId)) {
             throw new ArgumentException("アプリケーションIDが空です。", nameof(options));
         }
+
+        if (options.MaxRetries < 0) {
+            throw new ArgumentException("再試行の回数は 0 以上を指定してください。", nameof(options));
+        }
+
+        if (options.RetryDelay < TimeSpan.Zero) {
+            throw new ArgumentException("再試行までの待ち時間は 0 以上を指定してください。", nameof(options));
+        }
     }
 
     /// <summary>内部で <see cref="HttpClient"/> を作るクライアントを作る。</summary>
@@ -176,8 +184,39 @@ public sealed class HoujinBangouClient : IDisposable {
 
     private async Task<CorporationsResponse> SendAsync(string endpoint, QueryBuilder query, CancellationToken cancellationToken) {
         var uri = this.BuildUri(endpoint, query);
+        for (var attempt = 1; ; attempt++) {
+            TimeSpan delay;
+            try {
+                return await this.SendOnceAsync(uri, cancellationToken).ConfigureAwait(false);
+            } catch (Exception ex) when (attempt <= this._options.MaxRetries && IsTransient(ex, cancellationToken)) {
+                delay = this.GetRetryDelay(attempt);
+                this._options.Retrying?.Invoke(new HoujinBangouRetry(attempt, this._options.MaxRetries, delay, ex));
+            }
+
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// 時間をおけば直る可能性がある失敗か。HTTP 403 は短時間の大量アクセスによる制限なので、再試行で悪化させないように除く。
+    /// </summary>
+    private static bool IsTransient(Exception ex, CancellationToken cancellationToken) => ex switch {
+        HoujinBangouApiException api => (int)api.StatusCode >= 500,
+        HttpRequestException => true,
+        // HttpClient.Timeout による中断（呼び出し側のキャンセルは除く）
+        TaskCanceledException { InnerException: TimeoutException } => !cancellationToken.IsCancellationRequested,
+        _ => false,
+    };
+
+    internal TimeSpan GetRetryDelay(int attempt) {
+        var delay = this._options.RetryDelay * Math.Pow(2, attempt - 1);
+        return delay > this._options.DivisionRequestInterval ? delay : this._options.DivisionRequestInterval;
+    }
+
+    private async Task<CorporationsResponse> SendOnceAsync(Uri uri, CancellationToken cancellationToken) {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await this._http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        // 本文まで読み終えてから返す。途中で切れたときもタイムアウトしたときも、ここで例外になり再試行できる
+        using var response = await this._http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode) {
             throw await CreateApiExceptionAsync(response, cancellationToken).ConfigureAwait(false);

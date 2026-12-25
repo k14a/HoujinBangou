@@ -39,7 +39,7 @@ def test_no_args_prints_help_and_returns_usage() -> None:
 def test_version() -> None:
     code, out, _ = invoke(["--version"])
     assert code == EXIT_OK
-    assert __version__ in out
+    assert out == f"houjin {__version__}\n"
 
 
 def test_convert_outputs_json_array() -> None:

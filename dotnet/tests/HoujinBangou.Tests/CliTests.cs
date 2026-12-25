@@ -18,6 +18,14 @@ public class CliTests {
     }
 
     [Fact]
+    public async Task Version_is_shown_without_commit_hash() {
+        var (exit, output, _) = await Run(["--version"], appId: null);
+
+        Assert.Equal(CliApp.ExitOk, exit);
+        Assert.Matches(@"^houjin \d+\.\d+\.\d+(-[0-9A-Za-z.]+)?\s*$", output);
+    }
+
+    [Fact]
     public async Task Convert_outputs_json_array() {
         var (exit, output, _) = await Run(["convert", TestData.Path("num_two.xml")], appId: null);
 

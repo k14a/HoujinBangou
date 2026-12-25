@@ -9,7 +9,7 @@ Client libraries (.NET / Python) and CLI for the Japan National Tax Agency Corpo
 | --- | --- | --- |
 | 使い方（ライブラリ） | [dotnet/README.md](dotnet/README.md) | [python/README.md](python/README.md) |
 | パッケージ名（未公開） | `HoujinBangou`、CLI は `HoujinBangou.Cli` | `houjin-bangou` |
-| 対象 | .NET 8 以降 | Python 3.11 以降 |
+| 対象 | .NET 10 以降 | Python 3.11 以降 |
 
 - 3 つの機能すべてに対応: 法人番号指定 (`/num`)、取得期間指定 (`/diff`)、法人名指定 (`/name`)
 - 2,000 件ごとの分割応答を自動でたどって全件取得
@@ -33,7 +33,7 @@ export HOUJIN_BANGOU_APP_ID=xxxxxxxxxxxxx
 
 ## CLI の使い方
 
-C# 版と Python 版のどちらを入れても、コマンド名（`houjin`）・オプション・出力は同じです。入れ方は [dotnet/README.md](dotnet/README.md) と [python/README.md](python/README.md) を見てください。
+パッケージは [Releases](https://github.com/k14a/HoujinBangou/releases) にあります。C# 版と Python 版のどちらを入れても、コマンド名（`houjin`）・オプション・出力は同じです。入れ方は [dotnet/README.md](dotnet/README.md) と [python/README.md](python/README.md) を見てください。
 
 ```sh
 houjin num 7000012050002 5111101000006            # JSON で出力
@@ -58,6 +58,9 @@ houjin --help
 | `--interval <ms>` | 連続して取得するときの間隔（既定 1000） |
 
 `num` は 11 件以上の法人番号を渡すと 10 件ずつに分けて取得します。一度に取得できるのは 1,000 件までです。
+
+接続の失敗・切断・タイムアウトと HTTP 5xx のときは、2 秒・4 秒・8 秒と間隔を延ばして 3 回まで再試行し、そのたびに標準エラーに表示します。
+アクセス制限（HTTP 403）は、短時間の大量アクセスで起きるため再試行しません。時間をおいてからやり直してください。
 
 終了コード: 0 成功 / 1 API・通信・ファイル形式のエラー / 2 引数の誤り / 3 アプリケーションID未設定
 
@@ -175,6 +178,20 @@ scripts/compare_with_csharp.sh
 ```
 
 CSV / TSV とメッセージはバイト単位、JSON は内容で比べます（C# 版の JSON は `&` などを `\uXXXX` にエスケープするため）。
+
+### リリース
+
+バージョンは両版共通で、タグも `v0.1.0` のように 1 つです。変更内容は [CHANGELOG.md](CHANGELOG.md) にまとめます。
+
+1. `dotnet/Directory.Build.props` の `Version` と `python/src/houjin_bangou/__init__.py` の `__version__` を同じ番号にし、CHANGELOG.md に `## 番号` の見出しで変更内容を書いて、`develop` にマージする（そろっていなければ CI が失敗する）
+2. `develop` の最新のコミットにタグを付けて push する
+
+   ```sh
+   git switch develop && git pull
+   git tag v0.1.0 && git push origin v0.1.0
+   ```
+
+3. GitHub Actions（`release.yml`）が CI と同じ確認をしたあと、両版のパッケージと変更内容を Releases に置く。NuGet と PyPI には公開しない
 
 今後の作業は [TODO.md](TODO.md)、終わった作業は [TODO_ARCHIVE.md](TODO_ARCHIVE.md) にあります。
 
