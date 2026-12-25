@@ -7,7 +7,7 @@
 
 CLI `houjin` の使い方、アプリケーションID、一括ファイルの説明は[リポジトリの README](https://github.com/k14a/HoujinBangou/blob/develop/README.md) にあります。
 
-対象: .NET 8 以降（net8.0 / net10.0 向けにビルド）
+対象: .NET 10 以降（net10.0 向けにビルドし、.NET 10 と .NET 11 でテスト）
 
 ## ライブラリの使い方
 
@@ -46,6 +46,7 @@ var found = await client.SearchByNameAsync(new NameQuery
 - コード値（処理区分・法人種別・閉鎖事由）は API の値の文字列のまま持っています。名称は `CodeTables.Process` / `CodeTables.Kind` / `CodeTables.CloseCause` で引けます。
 - 法人番号のチェックデジットは `CorporateNumber.IsValid("7000012050002")` で検証できます。
 - 分割取得の間隔は `HoujinBangouClientOptions.DivisionRequestInterval` で指定できます（既定 0。短時間の大量アクセスは利用規約で禁止されています）。
+- 接続の失敗・切断・タイムアウトと HTTP 5xx のときは、2 秒・4 秒・8 秒と間隔を延ばして 3 回まで再試行します。`MaxRetries`（0 で再試行しない）と `RetryDelay` で変えられ、`Retrying` で再試行のたびに通知を受け取れます。HTTP 403（アクセス制限）などの 4xx は再試行しません。
 - 例外メッセージにアプリケーションIDは含めません。
 
 ### 一括ファイル（全件・差分データ）を読む
@@ -62,15 +63,25 @@ await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip")
 - 差分ファイルから法人ごとに最新の 1 行だけを取るときは、`c.Latest` が true の行だけを使います。`CorporationChanges.GroupAsync` は、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめます。データベースへの入れ方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md) を参照してください。
 - 差分がそろっているかの確認には `DiffFileCalendar`・`DiffCoverage.Check`・`BulkFileVerifier.VerifyAsync` が使えます。DB に反映した差分の日付を記録しておけば、`DiffCoverage.Check` で `houjin check` と同じ確認ができます。PGP 署名の確認は `BulkFileSignature.VerifyFileAsync` です。差分ファイルの行と `/diff` の行の突き合わせは `DiffFileComparison.Compare` です。
 
-## CLI のインストール
+## インストール
+
+NuGet には公開していません。[Releases](https://github.com/k14a/HoujinBangou/releases) から `.nupkg` をダウンロードして、そのフォルダを指定します。
+リポジトリが非公開なので、[GitHub CLI](https://cli.github.com/) でログインしてからダウンロードするのが簡単です。
 
 ```sh
-dotnet tool install --global HoujinBangou.Cli   # NuGet 公開後。いまはローカルでビルドして使う
+gh release download v0.1.0 -R k14a/HoujinBangou -p '*.nupkg' -D houjin-packages
+
+# CLI（コマンド houjin）。.NET 10 か、それより新しいランタイムで動く
+dotnet tool install --global HoujinBangou.Cli --source ./houjin-packages
+
+# ライブラリ（使いたいプロジェクトのフォルダで）
+dotnet nuget add source "$PWD/houjin-packages" --name houjin-packages
+dotnet add package HoujinBangou
 ```
 
 ## 開発
 
-.NET 10 SDK が必要です（`global.json` で 10.0 系を指定）。テストは .NET 8 と .NET 10 の両方で実行するので、.NET 8 ランタイムも入れてください。
+.NET 10 SDK が必要です（`global.json` で 10.0 系を指定）。CI では .NET 10 向けのビルドを .NET 11 でもテストします。手元で同じことをするには、.NET 11 のランタイムを入れて `dotnet test -e DOTNET_ROLL_FORWARD=LatestMajor` を実行します。
 コマンドは `dotnet/` フォルダで実行します。
 
 ```sh

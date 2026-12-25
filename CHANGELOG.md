@@ -1,0 +1,21 @@
+# 変更履歴
+
+C# 版と Python 版は同じバージョン番号を使い、同じ番号なら同じ動きをします。
+公開日とパッケージは [Releases](https://github.com/k14a/HoujinBangou/releases) にあります。
+
+## 0.1.0
+
+最初の版です。C# 版（.NET 10 以降）と Python 版（3.11 以降）があり、CLI `houjin` の使い方と出力は共通です。
+
+### Web-API（Ver.4、アプリケーションID が必要）
+
+- 法人番号（`houjin num`）、期間（`houjin diff`）、法人名（`houjin name`）で取得し、JSON / CSV / TSV で出力する
+- 法人番号の一覧ファイル（CSV / TSV / JSON）からまとめて取得する（`num --list`、1,000 件まで）。一覧ファイルの雛形は `houjin template` で作れる
+- 通信の失敗と HTTP 5xx のときは、間隔を延ばしながら 3 回まで再試行する。アクセス制限（HTTP 403）のときは再試行しない
+- 保存した応答 XML を変換する（`houjin convert`、ID 不要）
+
+### 一括ダウンロードファイル（ID 不要）
+
+- 全件・差分データの zip / CSV / XML を読み、絞り込んで出力する（`houjin file`）。一覧ファイルにある法人だけを取り出すこともできる（`file --list`、件数の上限なし）
+- 差分ファイルの抜け、中身、国税庁の PGP 署名を調べる（`houjin check`）。Web-API の `/diff` との突き合わせもできる（`check --api`、ID が必要）
+- 差分の行を法人ごとにまとめる（ライブラリの `CorporationChanges.GroupAsync` / `group_changes`）。PostgreSQL への入れ方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md)

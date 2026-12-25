@@ -26,6 +26,11 @@ internal sealed class FakeHandler : HttpMessageHandler {
         return this;
     }
 
+    public FakeHandler Throw(Exception exception) {
+        this._responses.Enqueue(_ => throw exception);
+        return this;
+    }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
         this.Requests.Add(request.RequestUri!);
         if (this._responses.Count == 0) {
@@ -36,7 +41,7 @@ internal sealed class FakeHandler : HttpMessageHandler {
     }
 
     public HoujinBangouClient CreateClient(string appId = "TESTAPPID0001")
-        => new(new HttpClient(this), new HoujinBangouClientOptions { ApplicationId = appId });
+        => new(new HttpClient(this), new HoujinBangouClientOptions { ApplicationId = appId, MaxRetries = 0 });
 }
 
 internal static class QueryString {

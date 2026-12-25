@@ -1,0 +1,28 @@
+name: Release
+
+# v0.1.0 のようなタグを付けると、CI と同じ確認をしてから、両版のパッケージを GitHub Releases に置く
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      # タグと両版のバージョンが違えば、ここで止まる
+      - run: python3 scripts/release_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

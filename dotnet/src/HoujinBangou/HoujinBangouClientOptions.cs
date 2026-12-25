@@ -24,6 +24,22 @@ public sealed class HoujinBangouClientOptions {
     public TimeSpan DivisionRequestInterval { get; init; } = TimeSpan.Zero;
 
     /// <summary>
+    /// 一時的な失敗のときに再試行する回数の上限（リクエスト 1 回あたり）。既定は 3。0 なら再試行しない。
+    /// 再試行するのは、接続の失敗・切断・タイムアウトと HTTP 5xx だけ。
+    /// アクセス制限（HTTP 403）や条件の誤り（HTTP 400）などは、繰り返しても直らないので再試行しない。
+    /// </summary>
+    public int MaxRetries { get; init; } = 3;
+
+    /// <summary>
+    /// 最初の再試行までの待ち時間。既定は 2 秒。2 回目からは倍に延ばす（2 秒、4 秒、8 秒）。
+    /// <see cref="DivisionRequestInterval"/> のほうが長ければ、そちらを使う。
+    /// </summary>
+    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>再試行の前（待ち始める前）に呼ばれる。ログや画面への表示に使う。</summary>
+    public Action<HoujinBangouRetry>? Retrying { get; init; }
+
+    /// <summary>
     /// 環境変数からアプリケーションIDを読んで設定を作る。
     /// 環境変数が未設定または空なら <see cref="InvalidOperationException"/>。
     /// </summary>
@@ -36,3 +52,10 @@ public sealed class HoujinBangouClientOptions {
         return new HoujinBangouClientOptions { ApplicationId = id.Trim() };
     }
 }
+
+/// <summary>これから行う再試行の内容。</summary>
+/// <param name="Attempt">何回目の再試行か（1 から）。</param>
+/// <param name="MaxRetries">再試行の回数の上限。</param>
+/// <param name="Delay">再試行までの待ち時間。</param>
+/// <param name="Exception">再試行の原因になった例外。</param>
+public sealed record HoujinBangouRetry(int Attempt, int MaxRetries, TimeSpan Delay, Exception Exception);

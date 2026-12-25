@@ -85,6 +85,9 @@ internal static class CliApp {
               ファイルのほうが行が多くても問題ありません。
               差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
+        通信の失敗と HTTP 5xx のときは、2 秒・4 秒・8 秒と間隔を延ばして 3 回まで再試行します。
+        アクセス制限（HTTP 403）のときは再試行しません。
+
         アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
 
         出典: このツールは国税庁法人番号システム Web-API 機能を利用して情報を取得します。
@@ -125,6 +128,8 @@ internal static class CliApp {
                 var options = new HoujinBangouClientOptions {
                     ApplicationId = appId.Trim(),
                     DivisionRequestInterval = TimeSpan.FromMilliseconds(interval),
+                    Retrying = r => stderr.WriteLine(
+                        string.Create(CultureInfo.InvariantCulture, $"注意: {ErrorMessage(r.Exception)} {r.Delay.TotalSeconds:0.###} 秒後に再試行します（{r.Attempt}/{r.MaxRetries}）。")),
                 };
                 return clientFactory?.Invoke(options) ?? new HoujinBangouClient(options);
             }
@@ -199,8 +204,8 @@ internal static class CliApp {
         } catch (MissingAppIdException) {
             await stderr.WriteLineAsync($"エラー: 環境変数 {HoujinBangouClientOptions.DefaultEnvironmentVariable} にアプリケーションIDを設定してください。");
             return ExitNoAppId;
-        } catch (HoujinBangouApiException ex) {
-            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+        } catch (Exception ex) when (ex is HoujinBangouApiException or TaskCanceledException { InnerException: TimeoutException }) {
+            await stderr.WriteLineAsync($"エラー: {ErrorMessage(ex)}");
             await WriteIncompleteNoteAsync(outputStarted, stderr);
             return ExitError;
         } catch (CorporationFileFormatException ex) {
@@ -222,6 +227,9 @@ internal static class CliApp {
             return ExitError;
         }
     }
+
+    private static string ErrorMessage(Exception ex)
+        => ex is TaskCanceledException ? "法人番号Web-APIから時間内に応答がありませんでした。" : ex.Message;
 
     private const string NotBulkFileHint = """
         国税庁 法人番号公表サイトからダウンロードした全件データか差分データ（zip、または展開した CSV / XML）を指定してください。
@@ -623,6 +631,7 @@ internal static class CliApp {
     private static string GetVersion() {
         var asm = typeof(CliApp).Assembly;
         var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        info = info?.Split('+')[0]; // ビルド時に付くコミットのハッシュは出さない（Python 版と同じ表示にする）
         return $"houjin {info ?? asm.GetName().Version?.ToString() ?? "unknown"}";
     }
 
@@ -640,15 +649,5 @@ internal static class CliApp {
             inner.Flush();
             return ValueTask.CompletedTask;
         }
-    }
-}
-
-internal static class AsyncEnumerableExtensions {
-    public static async IAsyncEnumerable<T> ToAsyncEnumerable<T>(this IEnumerable<T> source) {
-        foreach (var item in source) {
-            yield return item;
-        }
-
-        await Task.CompletedTask;
     }
 }
