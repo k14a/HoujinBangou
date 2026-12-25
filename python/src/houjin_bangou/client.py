@@ -105,7 +105,8 @@ class _ClientBase:
                 f"取得期間は開始日と終了日を含めて {MAX_DIFF_PERIOD_DAYS} 日以内で指定してください"
                 f"（指定は {days} 日間。"
                 f"開始日が {query.from_date.isoformat()} なら終了日は {last.isoformat()} まで）。"
-                "長い期間は分けて取得してください。"
+                "変更の内容を調べるときは、期間を分けて取得してください。"
+                "最新の状態だけが必要なときは、国税庁の全件データ（zip）を使ってください。"
             )
         _validate_divide(query.divide)
         q: Query = [("from", query.from_date.isoformat()), ("to", query.to_date.isoformat())]

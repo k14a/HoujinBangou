@@ -142,6 +142,8 @@ public class CliTests {
         Assert.Equal(CliApp.ExitUsage, exit);
         Assert.Equal("", output);
         Assert.Contains("50 日以内", err);
+        Assert.Contains("期間を分けて", err);
+        Assert.Contains("全件データ（zip）", err);
         Assert.DoesNotContain("Parameter", err);
         Assert.Empty(handler.Requests);
     }

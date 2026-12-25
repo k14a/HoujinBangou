@@ -93,7 +93,9 @@ public sealed class HoujinBangouClient : IDisposable {
             var last = query.From.AddDays(DiffQuery.MaxPeriodDays - 1);
             throw new ArgumentException(
                 $"取得期間は開始日と終了日を含めて {DiffQuery.MaxPeriodDays} 日以内で指定してください（指定は {days} 日間。"
-                + $"開始日が {FormatDate(query.From)} なら終了日は {FormatDate(last)} まで）。長い期間は分けて取得してください。",
+                + $"開始日が {FormatDate(query.From)} なら終了日は {FormatDate(last)} まで）。"
+                + "変更の内容を調べるときは、期間を分けて取得してください。"
+                + "最新の状態だけが必要なときは、国税庁の全件データ（zip）を使ってください。",
                 nameof(query));
         }
 

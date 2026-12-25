@@ -160,6 +160,8 @@ def test_diff_over_50_days_is_usage_error_without_request(paging: list[str]) -> 
     assert code == EXIT_USAGE
     assert out == ""
     assert "50 日以内" in err
+    assert "期間を分けて" in err
+    assert "全件データ（zip）" in err
     assert api.requests == []
 
 
