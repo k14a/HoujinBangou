@@ -35,7 +35,7 @@ with HoujinBangouClient.from_env() as client:  # 環境変数 HOUJIN_BANGOU_APP_
 ```
 
 非同期版の `AsyncHoujinBangouClient` もあります（`async with` / `async for` で使う）。
-API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api_message`）になります。メッセージにアプリケーションID は含めません。
+API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api_message`・`errors`）になります。1 回の応答に複数のエラーが入ることがあり、すべては `errors` で取れます（`error_code`・`api_message` は最初のもの）。メッセージにアプリケーションID は含めません。
 
 ## CLI
 

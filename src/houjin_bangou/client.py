@@ -19,7 +19,7 @@ import httpx
 
 from houjin_bangou.codes import CorporationCategory
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE
-from houjin_bangou.errors import HoujinBangouApiError
+from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail
 from houjin_bangou.models import Corporation, CorporationsResponse
 from houjin_bangou.queries import DiffQuery, NameQuery
 from houjin_bangou.xml_parser import parse_response
@@ -283,26 +283,34 @@ class AsyncHoujinBangouClient(_ClientBase):
 def create_api_error(status_code: int, body: bytes) -> HoujinBangouApiError:
     """エラー応答を例外にする。
 
-    仕様書には「エラーコード及びエラーメッセージを CSV 形式で返す」とあるだけなので、
-    本文が「コード,メッセージ」の形であると推測して解析し、合わなければ本文をそのままメッセージにする。
-    文字コードは UTF-8 を試し、不正なバイト列なら Shift_JIS（cp932）とみなす（推測）。
+    HTTP 400 の本文は「コード,メッセージ」の行が 1 つ以上並ぶ CSV
+    （ヘッダー行なし・引用符なし・UTF-8・改行は LF。2026-12-25 に実際の API で確認）。
+    404 などの本文は HTML なので、CSV として読めなければ本文をそのままメッセージにする。
+    不正な UTF-8 なら念のため Shift_JIS（cp932）とみなす。
     """
-    code, message = parse_error_body(_decode_error_body(body).strip())
-    return HoujinBangouApiError(status_code, code, message)
-
-
-def parse_error_body(body: str) -> tuple[str | None, str | None]:
-    """「コード,メッセージ」形式の本文を分ける。"""
-    if not body:
-        return None, None
-    first_line = body.split("\n", 1)[0].strip().rstrip("\r")
-    comma = first_line.find(",")
-    if comma > 0:
-        code = first_line[:comma].strip().strip('"')
-        if 3 <= len(code) <= 4 and code.isascii() and code.isdigit():
-            return code, first_line[comma + 1 :].strip().strip('"')
+    text = _decode_error_body(body).strip()
+    errors = parse_error_body(text)
+    if errors:
+        return HoujinBangouApiError(status_code, errors[0].code, errors[0].message, errors)
     # HTML のエラーページ等は長すぎるので切り詰める
-    return None, (body[:200] + "…" if len(body) > 200 else body)
+    message = (text[:200] + "…" if len(text) > 200 else text) or None
+    return HoujinBangouApiError(status_code, None, message)
+
+
+def parse_error_body(body: str) -> list[HoujinBangouApiErrorDetail]:
+    """「コード,メッセージ」の行を読む。1 行目がその形でなければ空を返す。"""
+    errors: list[HoujinBangouApiErrorDetail] = []
+    for line in body.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        code, comma, message = line.partition(",")
+        code = code.strip().strip('"')
+        if comma and 3 <= len(code) <= 4 and code.isascii() and code.isdigit():
+            errors.append(HoujinBangouApiErrorDetail(code, message.strip().strip('"')))
+        elif not errors:
+            return []
+    return errors
 
 
 def _decode_error_body(body: bytes) -> str:

@@ -152,6 +152,25 @@ def test_usage_errors_return_exit_code_2(args: list[str]) -> None:
     assert "エラー" in err
 
 
+@pytest.mark.parametrize("fmt", ["json", "csv"])
+@pytest.mark.parametrize("paging", [[], ["--all"]])
+def test_api_error_writes_nothing_and_keeps_existing_file(fmt: str, paging: list[str], tmp_path: Path) -> None:
+    body = "031,取得期間は指定可能な最大日数の範囲で指定してください。\n".encode()
+    args = ["diff", "--from", "2026-10-01", "--to", "2026-12-01", "-f", fmt, *paging]
+    api = FakeApi().respond(400, body).respond(400, body)
+
+    code, out, err = invoke(args, api)
+    assert code == EXIT_ERROR
+    assert out == ""
+    assert "コード 031" in err
+
+    path = tmp_path / "out"
+    path.write_text("前回の結果", encoding="utf-8")
+    code, _, _ = invoke([*args, "-o", str(path)], api)
+    assert code == EXIT_ERROR
+    assert path.read_text(encoding="utf-8") == "前回の結果"
+
+
 def test_api_error_returns_exit_code_1_without_app_id() -> None:
     api = FakeApi().respond(404, b"")
     code, _, err = invoke(["num", "7000012050002"], api, app_id="SECRETAPPID99")

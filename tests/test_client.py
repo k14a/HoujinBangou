@@ -15,7 +15,7 @@ from houjin_bangou import (
     NameSearchTarget,
     app_id_from_env,
 )
-from tests.helpers import FakeApi
+from tests.helpers import DATA, FakeApi
 
 
 def test_num_builds_request_and_parses_response() -> None:
@@ -134,6 +134,52 @@ def test_error_400_is_parsed_into_code_and_message() -> None:
     assert e.value.error_code == "041"
     assert e.value.api_message == "法人番号は10件以内で指定してください。"
     assert "SECRETAPPID99" not in repr(e.value) + str(e.value)
+
+
+def test_error_400_with_multiple_lines_keeps_all_errors() -> None:
+    api = FakeApi().respond(400, (DATA / "api/error_400_multiple.csv").read_bytes())
+    with pytest.raises(HoujinBangouApiError) as e:
+        api.client().get_by_number("7000012050002")
+
+    assert [x.code for x in e.value.errors] == ["013", "051", "063"]
+    assert e.value.errors[1].message == "所在地は2桁又は5桁で指定してください。"
+    assert e.value.error_code == "013"
+    assert e.value.api_message == "取得期間開始日は2015-12-01以降を指定してください。"
+    assert str(e.value) == (
+        "法人番号Web-APIがエラーを返しました (HTTP 400, 3 件): "
+        "013 取得期間開始日は2015-12-01以降を指定してください。 / "
+        "051 所在地は2桁又は5桁で指定してください。 / 063 法人種別の項目値が正しくありません。"
+    )
+
+
+def test_html_error_body_has_no_error_code() -> None:
+    api = FakeApi().respond(404, b"<html>\r\n<title>404 Not Found</title></html>")
+    with pytest.raises(HoujinBangouApiError) as e:
+        api.client().get_by_number("7000012050002")
+    assert e.value.error_code is None
+    assert e.value.errors == ()
+    assert "アプリケーションID" in str(e.value)
+
+
+def test_real_api_responses_are_parsed() -> None:
+    api = (
+        FakeApi()
+        .respond_xml("api/num.xml")
+        .respond_xml("api/num_not_found.xml")
+        .respond_xml("api/diff_page1_excerpt.xml")
+    )
+    client = api.client()
+
+    assert [c.name for c in client.get_by_number("7000012050002").corporations] == ["国税庁"]
+
+    not_found = client.get_by_number("1234567890123")
+    assert not_found.count == 0
+    assert not not_found.corporations
+
+    diff = client.get_diff(DiffQuery(date(2026, 12, 8), date(2026, 12, 8)))
+    assert (diff.count, diff.divide_number, diff.divide_size) == (2186, 1, 2)
+    assert diff.has_next_division
+    assert [c.latest for c in diff.corporations] == [False, False, True]
 
 
 def test_error_body_in_shift_jis_is_decoded() -> None:

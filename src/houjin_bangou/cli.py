@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import itertools
 import json
 import os
 import sys
@@ -416,7 +417,9 @@ def run(
                 items = _convert(args, warnings)
             else:
                 items = _file(args, stderr)
-            _write(items, args, stdout)
+            # 最初の 1 件を取ってから書き始める。エラーのときに "[" や見出し行だけを出したり、
+            # 既存の出力ファイルを空にしたりしない
+            _write(_fetch_first(items), args, stdout)
         finally:
             for c in clients:
                 c.close()
@@ -445,6 +448,12 @@ def run(
 
 def _default_client(app_id: str, interval: float) -> HoujinBangouClient:
     return HoujinBangouClient(app_id, division_interval=interval)
+
+
+def _fetch_first(items: Iterator[Corporation]) -> Iterator[Corporation]:
+    """最初の 1 件を先に取得し、続きと合わせて返す。"""
+    first = list(itertools.islice(items, 1))
+    return itertools.chain(first, items)
 
 
 def _write(items: Iterator[Corporation], args: argparse.Namespace, stdout: TextIO) -> None:
