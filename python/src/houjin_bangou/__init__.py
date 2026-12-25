@@ -24,7 +24,7 @@ from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import compute_check_digit, is_valid
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail, HoujinBangouFormatError
 from houjin_bangou.models import Corporation, CorporationsResponse
-from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
+from houjin_bangou.queries import MAX_DIFF_PERIOD_DAYS, DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
 from houjin_bangou.signature import (
     PUBLIC_KEY_FINGERPRINT,
     SignatureCheck,
@@ -65,6 +65,7 @@ __all__ = [
     "CorporationsResponse",
     "CsvEncoding",
     "DiffQuery",
+    "MAX_DIFF_PERIOD_DAYS",
     "HoujinBangouApiError",
     "HoujinBangouApiErrorDetail",
     "HoujinBangouClient",

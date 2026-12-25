@@ -30,6 +30,10 @@ class NameSearchTarget(IntEnum):
     """3: 英語表記で検索。"""
 
 
+#: 取得期間（/diff）の最大日数。開始日と終了日の両方を含めて数える（超えると API はエラーコード 031 を返す）。
+MAX_DIFF_PERIOD_DAYS = 50
+
+
 @dataclass(frozen=True)
 class DiffQuery:
     """取得期間指定（/diff）の条件。"""
@@ -37,7 +41,7 @@ class DiffQuery:
     from_date: date
     """取得期間開始日（2015-12-01 以降）。"""
     to_date: date
-    """取得期間終了日（開始日から 50 日以内）。"""
+    """取得期間終了日（開始日を含めて 50 日以内）。"""
     address: str | None = None
     """所在地（都道府県コード 2 桁、または都道府県+市区町村コード 5 桁。国外は 99）。"""
     kinds: Sequence[CorporationCategory] | None = None

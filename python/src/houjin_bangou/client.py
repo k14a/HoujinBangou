@@ -10,7 +10,7 @@ import os
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from types import TracebackType
 from typing import TypeVar
 from urllib.parse import quote
@@ -21,7 +21,7 @@ from houjin_bangou.codes import CorporationCategory
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail
 from houjin_bangou.models import Corporation, CorporationsResponse
-from houjin_bangou.queries import DiffQuery, NameQuery
+from houjin_bangou.queries import MAX_DIFF_PERIOD_DAYS, DiffQuery, NameQuery
 from houjin_bangou.xml_parser import parse_response
 
 #: Web-API のベース URL。
@@ -98,6 +98,16 @@ class _ClientBase:
     def _diff_query(query: DiffQuery) -> Query:
         if query.from_date > query.to_date:
             raise ValueError("取得期間開始日は終了日以前を指定してください。")
+        days = (query.to_date - query.from_date).days + 1
+        if days > MAX_DIFF_PERIOD_DAYS:
+            last = query.from_date + timedelta(days=MAX_DIFF_PERIOD_DAYS - 1)
+            raise ValueError(
+                f"取得期間は開始日と終了日を含めて {MAX_DIFF_PERIOD_DAYS} 日以内で指定してください"
+                f"（指定は {days} 日間。"
+                f"開始日が {query.from_date.isoformat()} なら終了日は {last.isoformat()} まで）。"
+                "変更の内容を調べるときは、期間を分けて取得してください。"
+                "最新の状態だけが必要なときは、国税庁の全件データ（zip）を使ってください。"
+            )
         _validate_divide(query.divide)
         q: Query = [("from", query.from_date.isoformat()), ("to", query.to_date.isoformat())]
         _add_if(q, "address", query.address)

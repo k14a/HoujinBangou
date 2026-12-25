@@ -32,9 +32,12 @@ public enum NameSearchTarget {
 
 /// <summary>取得期間指定（/diff）の条件。</summary>
 public sealed record DiffQuery {
+    /// <summary>取得期間の最大日数。開始日と終了日の両方を含めて数える（超えると API はエラーコード 031 を返す）。</summary>
+    public const int MaxPeriodDays = 50;
+
     /// <summary>取得期間開始日（必須。2015-12-01 以降）。</summary>
     public required DateOnly From { get; init; }
-    /// <summary>取得期間終了日（必須。開始日から 50 日以内）。</summary>
+    /// <summary>取得期間終了日（必須。開始日を含めて <see cref="MaxPeriodDays"/> 日以内）。</summary>
     public required DateOnly To { get; init; }
     /// <summary>所在地（都道府県コード 2 桁、または都道府県+市区町村コード 5 桁。国外は 99）。</summary>
     public string? Address { get; init; }

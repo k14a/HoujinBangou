@@ -84,6 +84,12 @@ check_list file "$csv" --list "$tmp/broken.json"
 check_list num --list "$tmp/many.csv"
 check_list num --list "$tmp/many.csv" --history
 
+# diff の期間のチェック。API を呼ぶ前にエラーになるので、アプリケーションID はダミーでよい
+export HOUJIN_BANGOU_APP_ID=dummy
+check_list diff --from 2026-10-01 --to 2026-11-20
+check_list diff --from 2026-10-01 --to 2026-12-01 --all
+check_list diff --from 2026-12-02 --to 2026-12-01
+
 # 雛形（template）。作ったファイルもバイト単位で比べる
 for ext in csv tsv json; do
   t="$tmp/template.$ext"
