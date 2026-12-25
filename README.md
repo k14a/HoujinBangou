@@ -9,7 +9,7 @@ Client libraries (.NET / Python) and CLI for the Japan National Tax Agency Corpo
 | --- | --- | --- |
 | 使い方（ライブラリ） | [dotnet/README.md](dotnet/README.md) | [python/README.md](python/README.md) |
 | パッケージ名（未公開） | `HoujinBangou`、CLI は `HoujinBangou.Cli` | `houjin-bangou` |
-| 対象 | .NET 8 以降 | Python 3.10 以降 |
+| 対象 | .NET 8 以降 | Python 3.11 以降 |
 
 - 3 つの機能すべてに対応: 法人番号指定 (`/num`)、取得期間指定 (`/diff`)、法人名指定 (`/name`)
 - 2,000 件ごとの分割応答を自動でたどって全件取得

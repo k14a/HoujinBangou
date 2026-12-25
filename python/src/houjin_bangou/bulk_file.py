@@ -10,7 +10,7 @@ import csv
 import io
 import zipfile
 from collections.abc import Callable, Iterator
-from enum import Enum
+from enum import StrEnum
 from os import PathLike
 from pathlib import Path
 from typing import IO
@@ -29,7 +29,7 @@ _XML_NAMES = [x for x, _ in FIELD_NAMES]
 _COLUMN = {x: i + 1 for i, x in enumerate(_XML_NAMES)}
 
 
-class CsvEncoding(str, Enum):
+class CsvEncoding(StrEnum):
     """CSV の文字コードの指定方法。"""
 
     AUTO = "auto"

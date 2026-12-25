@@ -15,7 +15,7 @@ import os
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from functools import lru_cache
 from os import PathLike
@@ -219,7 +219,7 @@ def _find_creation_time(subpackets: bytes) -> datetime | None:
         if length < 1 or pos + length > len(subpackets):
             raise _FormatError("サブパケットが壊れています")
         if subpackets[pos] & 0x7F == 2 and length == 5:
-            return datetime.fromtimestamp(int.from_bytes(subpackets[pos + 1 : pos + 5], "big"), tz=timezone.utc)
+            return datetime.fromtimestamp(int.from_bytes(subpackets[pos + 1 : pos + 5], "big"), tz=UTC)
         pos += length
     return None
 

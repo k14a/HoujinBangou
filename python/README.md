@@ -7,7 +7,7 @@ Python client library and CLI for the Japan National Tax Agency Corporate Number
 
 CLI のオプションと出力は C# 版と同じです。CLI `houjin` の使い方、アプリケーションID、一括ファイルの説明は[リポジトリの README](https://github.com/k14a/HoujinBangou/blob/develop/README.md) にあります。
 
-対象: Python 3.10 以降
+対象: Python 3.11 以降
 
 ## Web-API クライアント
 
