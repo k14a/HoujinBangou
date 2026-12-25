@@ -205,3 +205,36 @@ def test_conflicting_options_are_usage_errors(tmp_path: Path) -> None:
     ):
         assert invoke(args, FakeApi())[0] == EXIT_USAGE
     assert Path(path).read_text() == "7000012050002\n"
+
+
+@pytest.mark.parametrize(("name", "bom"), [("a.csv", True), ("a.TSV", True), ("a.json", False)])
+def test_template_can_be_used_as_list_without_column(tmp_path: Path, name: str, bom: bool) -> None:
+    path = str(tmp_path / name)
+    code, out, err = invoke(["template", path], app_id=None)
+
+    assert (code, err) == (EXIT_OK, "")
+    assert path in out
+    assert ("Excel" in out) == bom
+    assert Path(path).read_bytes().startswith(b"\xef\xbb\xbf") == bom
+
+    code, out, err = invoke(["num", "--list", path], FakeApi().respond_xml("api/num.xml"))
+    assert (code, err) == (EXIT_OK, "")
+    assert corporate_numbers(out) == ["7000012050002"]
+
+
+def test_template_does_not_overwrite_without_force(tmp_path: Path) -> None:
+    path = write(tmp_path, "a.csv", "記入済み")
+    code, _, err = invoke(["template", path])
+    assert code == EXIT_USAGE
+    assert "--force" in err
+    assert Path(path).read_text(encoding="utf-8") == "記入済み"
+
+    assert invoke(["template", path, "--force"])[0] == EXIT_OK
+    assert Path(path).read_bytes().decode("utf-8-sig").startswith("法人番号,取引先名\r\n")
+
+
+def test_template_usage_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    for args in (["template"], ["template", "a.csv", "b.csv"], ["template", "a.xlsx"], ["template", "a.csv", "--x"]):
+        assert invoke(args)[0] == EXIT_USAGE
+    assert list(tmp_path.iterdir()) == []

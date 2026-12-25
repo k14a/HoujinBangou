@@ -77,4 +77,14 @@ check_list file "$csv" --list "$tmp/list.csv" --column 番号
 check_list file "$csv" --list "$tmp/broken.json"
 check_list num --list "$tmp/many.csv"
 check_list num --list "$tmp/many.csv" --history
+
+# 雛形（template）。作ったファイルもバイト単位で比べる
+for ext in csv tsv json; do
+  t="$tmp/template.$ext"
+  $CS template "$t" >"$tmp/cs" 2>&1; mv "$t" "$t.cs"
+  $PY template "$t" >"$tmp/py" 2>&1
+  if cmp -s "$tmp/cs" "$tmp/py" && cmp -s "$t.cs" "$t"; then echo "OK    template .$ext"; else echo "DIFF  template .$ext"; fail=1; fi
+  check_list template "$t"
+  check_list file "$csv" --list "$t" -f csv
+done
 exit $fail

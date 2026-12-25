@@ -28,6 +28,7 @@ from houjin_bangou.codes import CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import is_valid
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
+from houjin_bangou.list_template import TemplateUsageError, write_template
 from houjin_bangou.models import FIELD_NAMES, Corporation, CorporationsResponse
 from houjin_bangou.number_list import NumberList, NumberListUsageError
 from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
@@ -53,6 +54,7 @@ num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します
 --list: 法人番号の一覧ファイル（.csv / .tsv / .json）を読み、まとめて取得します（num と file で使えます）。
       --column は法人番号の列名（JSON ではキー）。省略すると corporateNumber か 法人番号 の列を使います。
       法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON は、列名なしで読めます。
+      雛形は houjin template で作れます（既存のファイルは --force がなければ上書きしません）。
       正しくない値、重複、見つからない法人番号は標準エラーに出力します。
 diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
 --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
@@ -164,6 +166,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("num", parents=[common, listing], help="法人番号を指定して取得する")
     p.add_argument("numbers", nargs="*", metavar="法人番号")
     p.add_argument("--history", action="store_true", help="変更履歴を含める")
+
+    p = sub.add_parser("template", help="--list に渡す一覧ファイルの雛形を作る（ID 不要）")
+    p.add_argument("path", metavar="雛形.csv|.tsv|.json")
+    p.add_argument("--force", action="store_true", help="既存のファイルを上書きする")
 
     p = sub.add_parser("diff", parents=[common, paging], help="取得期間を指定して取得する")
     p.add_argument("--from", dest="from_date", type=_date, required=True, metavar="YYYY-MM-DD")
@@ -466,6 +472,13 @@ def run(
                 return EXIT_OK if run_check(args, stdout, stderr) else EXIT_ERROR
             except CheckUsageError as e:
                 raise UsageError(str(e)) from None
+
+        if args.command == "template":
+            try:
+                write_template(args.path, args.force, stdout)
+            except TemplateUsageError as e:
+                raise UsageError(str(e)) from None
+            return EXIT_OK
 
         warnings: list[str] = []
         clients: list[HoujinBangouClient] = []
