@@ -56,3 +56,7 @@
   - HTTP 400 の本文に複数のエラーが入る場合に対応した（`HoujinBangouApiError.errors`）。`error_code`・`api_message` は最初のもの
   - CLI は最初の 1 件を取れてから書き始める（エラーのときに途中までの出力をしない、`-o` の既存ファイルを空にしない）
   - 実際の応答を `tests/data/api/` に置き、テストを追加した
+- [x] C# 版の「一覧ファイルからまとめて取得」（`num`・`file` の `--list` / `--column`、`-f tsv`）を移す（2026-12-25）
+  - `number_list.py`。上限（1,000 件）と案内・注意の文言は C# 版と同じ。`scripts/compare_with_csharp.sh` に追加し、標準エラーも含めてバイト単位で一致
+  - 全国版の全件データ（Unicode 版、586 万件）から 5,000 件を抜き出した結果も C# 版とバイト単位で一致。約 81 秒（C# 版は約 12 秒）
+- [ ] `num --list` を実際の API で確認する

@@ -29,6 +29,7 @@ from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import is_valid
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
 from houjin_bangou.models import FIELD_NAMES, Corporation, CorporationsResponse
+from houjin_bangou.number_list import NumberList, NumberListUsageError
 from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
 from houjin_bangou.xml_parser import parse_response
 
@@ -40,10 +41,19 @@ EXIT_NO_APP_ID = 3
 #: 分割ファイルを続けて取得するときの既定の間隔（ミリ秒）。アクセス制限を避けるため控えめにする。
 DEFAULT_INTERVAL_MS = 1000
 
+#: num で一度に取得できる法人番号の上限。Web-API は 1 回 10 件までなので 100 回分にあたり、既定の間隔で約 2 分かかる。
+#: 規約は短時間の大量アクセスを禁じており、これより多いなら全件ファイルを読むほうが速い。
+MAX_NUMBERS = 1000
+
 ClientFactory = Callable[[str, float], HoujinBangouClient]
 
 _EPILOG = f"""\
-num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。
+num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。一度に取得できるのは 1,000 件までです。
+      それより多いときは、国税庁の全件データ（zip）をダウンロードして file --list を使ってください。
+--list: 法人番号の一覧ファイル（.csv / .tsv / .json）を読み、まとめて取得します（num と file で使えます）。
+      --column は法人番号の列名（JSON ではキー）。省略すると corporateNumber か 法人番号 の列を使います。
+      法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON は、列名なしで読めます。
+      正しくない値、重複、見つからない法人番号は標準エラーに出力します。
 diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
 --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
 file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
@@ -120,7 +130,7 @@ def _address(text: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     common = _Parser(add_help=False)
-    common.add_argument("-f", "--format", choices=["json", "csv"], default="json", help="出力形式（既定: json）")
+    common.add_argument("-f", "--format", choices=["json", "csv", "tsv"], default="json", help="出力形式（既定: json）")
     common.add_argument("-o", "--output", metavar="PATH", help="ファイルに出力（既定: 標準出力。UTF-8）")
     common.add_argument("--bom", action="store_true", help="UTF-8 の BOM を付ける（Excel で CSV を開く場合など）")
     common.add_argument(
@@ -131,6 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="--all で分割ファイルを取得する間隔（既定: 1000）",
     )
 
+    listing = _Parser(add_help=False)
+    listing.add_argument("--list", metavar="PATH", help="法人番号の一覧ファイル（.csv / .tsv / .json）")
+    listing.add_argument("--column", metavar="列名", help="一覧ファイルの法人番号の列名")
+
     paging = _Parser(add_help=False)
     group = paging.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="分割応答をすべて取得する")
@@ -140,15 +154,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = _Parser(
         prog="houjin",
-        description="国税庁 法人番号システム Web-API (Ver.4) の結果や一括ファイルを JSON / CSV で出力します。",
+        description="国税庁 法人番号システム Web-API (Ver.4) の結果や一括ファイルを JSON / CSV / TSV で出力します。",
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"houjin {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>", parser_class=_Parser)
 
-    p = sub.add_parser("num", parents=[common], help="法人番号を指定して取得する")
-    p.add_argument("numbers", nargs="+", metavar="法人番号")
+    p = sub.add_parser("num", parents=[common, listing], help="法人番号を指定して取得する")
+    p.add_argument("numbers", nargs="*", metavar="法人番号")
     p.add_argument("--history", action="store_true", help="変更履歴を含める")
 
     p = sub.add_parser("diff", parents=[common, paging], help="取得期間を指定して取得する")
@@ -184,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--today", type=_date, metavar="YYYY-MM-DD", help="今日の日付（既定: 日本時間の今日）")
     p.add_argument("--verify", action="store_true", help="中身も読み、一連番号の抜け・更新年月日・PGP 署名を調べる")
 
-    p = sub.add_parser("file", parents=[common], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
+    p = sub.add_parser("file", parents=[common, listing], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
     p.add_argument("files", nargs="+", metavar="一括ファイル")
     p.add_argument("--address", type=_address, metavar="コード", help="都道府県 2 桁 / 都道府県＋市区町村 5 桁")
     p.add_argument("--kind", type=_kinds, metavar="01..04,...")
@@ -203,10 +217,51 @@ def build_parser() -> argparse.ArgumentParser:
 # ---- コマンド ----
 
 
+def _read_list(args: argparse.Namespace, stderr: TextIO) -> NumberList | None:
+    if args.list is None:
+        if args.column is not None:
+            raise UsageError("--column は --list と一緒に指定してください。")
+        return None
+    if args.output is not None and os.path.abspath(args.output) == os.path.abspath(args.list):
+        raise UsageError("--output に --list と同じファイルは指定できません。")
+    try:
+        numbers = NumberList.read(args.list, args.column)
+    except NumberListUsageError as e:
+        raise UsageError(str(e)) from None
+    numbers.write_notes(stderr)
+    if not numbers.numbers:
+        raise UsageError(f"取得できる法人番号がありません: {args.list}")
+    return numbers
+
+
+def _too_many_numbers(count: int, history: bool) -> str:
+    message = (
+        f"法人番号が {count:,} 件あります。Web-API で一度に取得できるのは {MAX_NUMBERS:,} 件までです"
+        "（短時間の大量アクセスは利用規約で禁止されています）。\n"
+        "件数が多いときは、国税庁 法人番号公表サイトの全件データ（zip、Unicode 版）をダウンロードして使ってください。"
+        "アプリケーションIDは不要です。\n"
+        "  ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/\n"
+        "  houjin file <ダウンロードしたzip> --list <一覧ファイル>"
+    )
+    if history:
+        message += (
+            "\n全件データに変更履歴は入っていません。--history が必要なときは、一覧ファイルを分けて実行してください。"
+        )
+    return message
+
+
 def _num(
-    args: argparse.Namespace, client: Callable[[], HoujinBangouClient], warnings: list[str]
+    args: argparse.Namespace,
+    number_list: NumberList | None,
+    found: set[str],
+    client: Callable[[], HoujinBangouClient],
+    warnings: list[str],
 ) -> Iterator[Corporation]:
     numbers = [n.strip() for arg in args.numbers for n in arg.split(",") if n.strip()]
+    if number_list is not None:
+        if numbers:
+            raise UsageError("法人番号と --list は同時に指定できません。")
+        numbers = number_list.numbers
     if not numbers:
         raise UsageError("法人番号を指定してください。")
     for n in numbers:
@@ -214,6 +269,8 @@ def _num(
             raise UsageError(f"法人番号は 13 桁の半角数字で指定してください: {n}")
         if not is_valid(n):
             warnings.append(f"{n} はチェックデジットが一致しません（存在しない番号の可能性があります）。")
+    if len(numbers) > MAX_NUMBERS:
+        raise UsageError(_too_many_numbers(len(numbers), args.history))
     c = client()
     interval = args.interval / 1000
 
@@ -223,7 +280,16 @@ def _num(
                 time.sleep(interval)
             yield from c.get_by_number(numbers[i : i + MAX_NUMBERS_PER_REQUEST], args.history).corporations
 
-    return fetch()
+    def collect_in_list_order() -> Iterator[Corporation]:
+        """すべて取得してから、一覧ファイルの順に返す。途中のエラーで書きかけのファイルを残さないためでもある。"""
+        by_number: dict[str, list[Corporation]] = {}
+        for c in fetch():
+            by_number.setdefault(c.corporate_number, []).append(c)
+        found.update(by_number)
+        for n in numbers:
+            yield from by_number.get(n, ())
+
+    return fetch() if number_list is None else collect_in_list_order()
 
 
 def _diff(
@@ -291,7 +357,9 @@ def _convert(args: argparse.Namespace, warnings: list[str]) -> Iterator[Corporat
     return iter(response.corporations)
 
 
-def _file(args: argparse.Namespace, stderr: TextIO) -> Iterator[Corporation]:
+def _file(
+    args: argparse.Namespace, number_list: NumberList | None, found: set[str], stderr: TextIO
+) -> Iterator[Corporation]:
     for path in args.files:
         if not Path(path).is_file():
             raise UsageError(f"ファイルが見つかりません: {path}")
@@ -301,6 +369,7 @@ def _file(args: argparse.Namespace, stderr: TextIO) -> Iterator[Corporation]:
     address: str | None = args.address
     kinds: list[CorporationCategory] | None = args.kind
     name: str | None = args.name
+    wanted = None if number_list is None else frozenset(number_list.numbers)
 
     def on_encoding(file: str, is_sjis: bool) -> None:
         if is_sjis:
@@ -310,6 +379,10 @@ def _file(args: argparse.Namespace, stderr: TextIO) -> Iterator[Corporation]:
             )
 
     def match(c: Corporation) -> bool:
+        if wanted is not None:
+            if c.corporate_number not in wanted:
+                return False
+            found.add(c.corporate_number)  # 下の条件で除かれる法人も、ファイルにあれば「見つからない」とはしない
         if address is not None:
             code = c.prefecture_code if len(address) == 2 else (c.prefecture_code or "") + (c.city_code or "")
             if code != address:
@@ -346,9 +419,9 @@ def _csv_value(value: object) -> str:
     return str(value)
 
 
-def write_csv(items: Iterable[Corporation], out: IO[str]) -> None:
-    """CSV で書く。列名は API の XML 要素名と同じ。改行は CRLF（C# 版と同じ）。"""
-    writer = csv.writer(out, lineterminator="\r\n")
+def write_csv(items: Iterable[Corporation], out: IO[str], delimiter: str = ",") -> None:
+    """CSV（区切り文字を変えれば TSV）で書く。列名は API の XML 要素名と同じ。改行は CRLF（C# 版と同じ）。"""
+    writer = csv.writer(out, delimiter=delimiter, lineterminator="\r\n")
     writer.writerow([x for x, _ in FIELD_NAMES])
     for c in items:
         writer.writerow([_csv_value(getattr(c, attr)) for _, attr in FIELD_NAMES])
@@ -406,9 +479,12 @@ def run(
             clients.append(c)
             return c
 
+        number_list = _read_list(args, stderr) if args.command in ("num", "file") else None
+        found: set[str] = set()
+
         try:
             if args.command == "num":
-                items = _num(args, create_client, warnings)
+                items = _num(args, number_list, found, create_client, warnings)
             elif args.command == "diff":
                 items = _diff(args, create_client, warnings)
             elif args.command == "name":
@@ -416,7 +492,7 @@ def run(
             elif args.command == "convert":
                 items = _convert(args, warnings)
             else:
-                items = _file(args, stderr)
+                items = _file(args, number_list, found, stderr)
             # 最初の 1 件を取ってから書き始める。エラーのときに "[" や見出し行だけを出したり、
             # 既存の出力ファイルを空にしたりしない
             _write(_fetch_first(items), args, stdout)
@@ -426,6 +502,8 @@ def run(
 
         for w in warnings:
             stderr.write(f"注意: {w}\n")
+        if number_list is not None:
+            number_list.write_not_found(found, stderr)
         return EXIT_OK
     except SystemExit as e:  # --help / --version
         return int(e.code or 0)
@@ -457,7 +535,12 @@ def _fetch_first(items: Iterator[Corporation]) -> Iterator[Corporation]:
 
 
 def _write(items: Iterator[Corporation], args: argparse.Namespace, stdout: TextIO) -> None:
-    writer = write_csv if args.format == "csv" else write_json
+    def writer(items: Iterator[Corporation], out: IO[str]) -> None:
+        if args.format == "json":
+            write_json(items, out)
+        else:
+            write_csv(items, out, "\t" if args.format == "tsv" else ",")
+
     if args.output is None:
         if args.bom:
             stdout.write("﻿")
