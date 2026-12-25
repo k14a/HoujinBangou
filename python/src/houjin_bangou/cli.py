@@ -639,8 +639,10 @@ def _write(items: Iterator[Corporation], args: argparse.Namespace, stdout: TextI
     if args.output is None:
         if args.bom:
             stdout.write("﻿")
-        writer(items, stdout)
-        stdout.flush()
+        try:
+            writer(items, stdout)
+        finally:
+            stdout.flush()  # 途中で失敗したときも、エラーより先に出力する
         return
     # newline="" で書き、CSV の CRLF をそのまま残す
     with open(args.output, "w", encoding="utf-8-sig" if args.bom else "utf-8", newline="") as f:
