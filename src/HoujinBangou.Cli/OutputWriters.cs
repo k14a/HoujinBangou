@@ -7,11 +7,11 @@ using System.Text.Unicode;
 
 namespace HoujinBangou.Cli;
 
-internal enum OutputFormat { Json, Csv }
+internal enum OutputFormat { Json, Csv, Tsv }
 
-/// <summary>法人情報を JSON 配列または CSV で書き出す。</summary>
+/// <summary>法人情報を JSON 配列または CSV / TSV で書き出す。</summary>
 internal static class OutputWriters {
-    /// <summary>CSV の列（API の XML 要素名と同じ名前・順序）。</summary>
+    /// <summary>CSV / TSV の列（API の XML 要素名と同じ名前・順序）。</summary>
     internal static readonly (string Header, Func<Corporation, string?> Get)[] CsvColumns =
     [
         ("sequenceNumber", c => c.SequenceNumber.ToString(CultureInfo.InvariantCulture)),
@@ -55,10 +55,10 @@ internal static class OutputWriters {
     };
 
     public static async Task WriteAsync(IAsyncEnumerable<Corporation> items, OutputFormat format, TextWriter writer, CancellationToken ct) {
-        if (format == OutputFormat.Csv) {
-            await WriteCsvAsync(items, writer, ct);
-        } else {
+        if (format == OutputFormat.Json) {
             await WriteJsonAsync(items, writer, ct);
+        } else {
+            await WriteDelimitedAsync(items, format == OutputFormat.Tsv ? '\t' : ',', writer, ct);
         }
 
         await writer.FlushAsync(ct);
@@ -80,29 +80,29 @@ internal static class OutputWriters {
     private static string Indent(string json)
         => "  " + json.Replace("\n", "\n  ", StringComparison.Ordinal);
 
-    private static async Task WriteCsvAsync(IAsyncEnumerable<Corporation> items, TextWriter writer, CancellationToken ct) {
-        await writer.WriteAsync(string.Join(",", CsvColumns.Select(col => col.Header)) + "\r\n");
+    private static async Task WriteDelimitedAsync(IAsyncEnumerable<Corporation> items, char delimiter, TextWriter writer, CancellationToken ct) {
+        await writer.WriteAsync(string.Join(delimiter, CsvColumns.Select(col => col.Header)) + "\r\n");
         var sb = new StringBuilder();
         await foreach (var c in items.WithCancellation(ct)) {
             sb.Clear();
             for (var i = 0; i < CsvColumns.Length; i++) {
                 if (i > 0) {
-                    sb.Append(',');
+                    sb.Append(delimiter);
                 }
 
-                AppendCsvField(sb, CsvColumns[i].Get(c));
+                AppendField(sb, CsvColumns[i].Get(c), delimiter);
             }
             sb.Append("\r\n");
             await writer.WriteAsync(sb.ToString());
         }
     }
 
-    internal static void AppendCsvField(StringBuilder sb, string? value) {
+    internal static void AppendField(StringBuilder sb, string? value, char delimiter) {
         if (string.IsNullOrEmpty(value)) {
             return;
         }
 
-        if (value.AsSpan().IndexOfAny(",\"\r\n") < 0) {
+        if (value.AsSpan().IndexOfAny([delimiter, '"', '\r', '\n']) < 0) {
             sb.Append(value);
             return;
         }
