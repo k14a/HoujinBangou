@@ -22,7 +22,7 @@ from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, ap
 from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import compute_check_digit, is_valid
-from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouFormatError
+from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail, HoujinBangouFormatError
 from houjin_bangou.models import Corporation, CorporationsResponse
 from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
 from houjin_bangou.signature import (
@@ -66,6 +66,7 @@ __all__ = [
     "CsvEncoding",
     "DiffQuery",
     "HoujinBangouApiError",
+    "HoujinBangouApiErrorDetail",
     "HoujinBangouClient",
     "HoujinBangouFormatError",
     "NameQuery",
