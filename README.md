@@ -43,6 +43,8 @@ API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api
 pip install -e .                                  # houjin コマンドが入る
 houjin num 7000012050002 5111101000006            # JSON で出力
 houjin num 7000012050002 --history -f csv -o out.csv --bom
+houjin num --list customers.csv --column 法人番号 -f csv -o result.csv   # 一覧ファイルからまとめて取得
+houjin file 00_zenkoku_all_20261130.zip --list customers.csv -f csv      # 同じ一覧で全件データから抜き出す（ID不要）
 houjin diff --from 2026-12-01 --to 2026-12-14 --address 13 --all -f csv
 houjin name "サンプル" --mode partial --exclude-closed
 houjin convert response.xml -f csv                # 保存済みの応答XMLを変換（ID不要）
@@ -52,6 +54,29 @@ houjin --help
 ```
 
 終了コード: 0 成功 / 1 API・通信エラー / 2 引数の誤り / 3 アプリケーションID未設定
+
+### 一覧ファイルからまとめて取得する
+
+取引先リストなどの法人番号を、`--list` でまとめて取得できます。`num --list` は Web-API、`file --list` はダウンロードした一括ファイルから取得します。
+
+一覧ファイルの雛形は `houjin template` で作れます。
+
+```sh
+houjin template customers.csv   # 見出しと記入例の入った雛形を作る（.csv / .tsv / .json、ID不要）
+```
+
+- 雛形の列は `法人番号` と `取引先名`（控え。取得には使いません）です。列は自由に増やせます。既存のファイルは `--force` がなければ上書きしません。
+- Excel で編集するときは、法人番号の列の表示形式を「文字列」にしてから入力してください。そのままだと `7.00001E+12` のように保存され、番号が失われます
+  （読み込むときに「正しくない値」として知らせます）。
+- 一覧ファイルの形式は拡張子（`.csv` / `.tsv` / `.json`）で決めます。文字コードは UTF-8・Shift_JIS・UTF-16（BOM 付き）を自動判定します。
+- `--column` は法人番号の列名（JSON ではキー）です。省略すると `corporateNumber` か `法人番号` の列を使います。
+  法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON（`["7000012050002", …]`）は、列名なしで読めます。
+- 正しくない値（桁数・チェックデジット）と見つからなかった法人番号は行番号と一緒に、空欄と重複は件数だけを標準エラーに出力します（終了コードは 0）。
+- `num` で一度に取得できるのは 1,000 件までです（独自に決めた値。API の 100 回分で、既定の間隔では約 2 分）。
+  超えると API を呼ばずに全件データ（zip）の利用を案内して終わります（終了コード 2）。`file --list` に上限はありません。
+- 出力の順は、`num --list` では一覧ファイルの順、`file --list` では一括ファイルの順です。
+- 全件データは前月末時点の内容で、変更履歴は入っていません。`file` に全件と差分を並べて指定すると、同じ法人が複数行出ることがあります。
+- 出力形式は `-f json|csv|tsv` です。
 
 ## その他の機能
 

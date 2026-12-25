@@ -50,4 +50,41 @@ touch "$tmp/c/00_zenkoku_all_20261130.zip" "$tmp/c/diff_20261201.zip" "$tmp/c/di
 check_text "$tmp/c" --today 2026-12-15
 check_text "$tmp/c" --today 2027-01-20 --until 2027-01-19
 check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --verify
+
+# 法人番号の一覧ファイル（--list）。標準エラーの文言も含めてバイト単位で比べる
+check_list() {
+  $CS "$@" >"$tmp/cs" 2>&1; local a=$?
+  $PY "$@" >"$tmp/py" 2>&1; local b=$?
+  if cmp -s "$tmp/cs" "$tmp/py" && [[ $a == "$b" ]]; then echo "OK    $*"; else echo "DIFF  $* (exit $a / $b)"; fail=1; fi
+}
+printf '名称,法人番号\n"a, b",1000020112071\nb,7.00001E+12\n"c\nc",8000012050002\nd,\ne,1000020112071\n\nf,7000012050002\ng\nh,1000013050031\n' >"$tmp/list.csv"
+iconv -f UTF-8 -t CP932 "$tmp/list.csv" >"$tmp/list_sjis.csv"
+tr ',' '\t' <"$tmp/list.csv" | iconv -f UTF-8 -t UTF-16 >"$tmp/list_utf16.tsv"
+printf '1000020112071\n1000013050031\n' >"$tmp/plain.csv"
+printf '[{"id": "1000020112071"}, {"id": 1000013050031}, {"id": null}, {"x": 1.50}, {"id": [1]}, 12.50, true]' >"$tmp/list.json"
+printf '[' >"$tmp/broken.json"
+python3 -c "
+for i in range(1, 1002):
+    b = f'{i:012d}'
+    print(str(9 - sum(int(c) * (1 + n % 2) for n, c in enumerate(reversed(b))) % 9) + b)" >"$tmp/many.csv"
+for l in list.csv list_sjis.csv list_utf16.tsv plain.csv many.csv; do
+  check_list file "$csv" --list "$tmp/$l" -f csv
+  check_list file "$csv" --list "$tmp/$l" -f tsv --kind 02
+done
+check_list file "$csv" --list "$tmp/list.json" --column id -f csv
+check_list file "$csv" --list "$tmp/list.json"
+check_list file "$csv" --list "$tmp/list.csv" --column 番号
+check_list file "$csv" --list "$tmp/broken.json"
+check_list num --list "$tmp/many.csv"
+check_list num --list "$tmp/many.csv" --history
+
+# 雛形（template）。作ったファイルもバイト単位で比べる
+for ext in csv tsv json; do
+  t="$tmp/template.$ext"
+  $CS template "$t" >"$tmp/cs" 2>&1; mv "$t" "$t.cs"
+  $PY template "$t" >"$tmp/py" 2>&1
+  if cmp -s "$tmp/cs" "$tmp/py" && cmp -s "$t.cs" "$t"; then echo "OK    template .$ext"; else echo "DIFF  template .$ext"; fail=1; fi
+  check_list template "$t"
+  check_list file "$csv" --list "$t" -f csv
+done
 exit $fail
