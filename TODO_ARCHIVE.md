@@ -13,6 +13,7 @@
 ### 対応内容
 
 - [x] CI のテストから 3.10 を外し、`requires-python`、ruff・mypy の対象、README を 3.11 以降にそろえた（2026-12-25）
+- [x] CI のテストに 3.14 と 3.15 を加え、JaEntityName と同じ 3.11〜3.15 にした（2026-12-25）
 - [x] ruff の対象を 3.11 に上げて出た指摘 3 件を直した（`CsvEncoding` を `StrEnum` に、`timezone.utc` を `UTC` に）。`str(CsvEncoding.UTF8)` は `CsvEncoding.UTF8` ではなく `utf8` を返すようになる。CLI の動作は変わらない
 
 ## TODO: Web-API の `/diff` と差分ファイルを突き合わせる（2026-12-25）
