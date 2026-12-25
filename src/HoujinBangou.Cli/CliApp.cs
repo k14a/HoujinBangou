@@ -140,8 +140,10 @@ internal static class CliApp {
             }
 
             using (client) {
+                // 最初の 1 件を取ってから書き始める。エラーのときに "[" や見出し行だけを出したり、既存の出力ファイルを空にしたりしない
+                var fetched = await FetchFirstAsync(items, cancellationToken);
                 await using var writer = OpenWriter(outputPath, stdout, bom);
-                await OutputWriters.WriteAsync(items, format, writer, cancellationToken);
+                await OutputWriters.WriteAsync(fetched, format, writer, cancellationToken);
             }
 
             foreach (var w in warnings) {
@@ -416,6 +418,27 @@ internal static class CliApp {
             kinds.Add((CorporationCategory)v);
         }
         return kinds;
+    }
+
+    /// <summary>最初の 1 件を先に取得し、続きと合わせて列挙できるようにする。</summary>
+    private static async Task<IAsyncEnumerable<Corporation>> FetchFirstAsync(IAsyncEnumerable<Corporation> items, CancellationToken ct) {
+        var enumerator = items.GetAsyncEnumerator(ct);
+        try {
+            var hasFirst = await enumerator.MoveNextAsync();
+            return Enumerate(enumerator, hasFirst);
+        } catch {
+            await enumerator.DisposeAsync();
+            throw;
+        }
+
+        static async IAsyncEnumerable<Corporation> Enumerate(IAsyncEnumerator<Corporation> enumerator, bool hasItem) {
+            await using (enumerator) {
+                while (hasItem) {
+                    yield return enumerator.Current;
+                    hasItem = await enumerator.MoveNextAsync();
+                }
+            }
+        }
     }
 
     private static TextWriter OpenWriter(string? path, TextWriter stdout, bool bom) {

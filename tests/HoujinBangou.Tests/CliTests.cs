@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using HoujinBangou.Cli;
 
@@ -128,6 +130,30 @@ public class CliTests {
         var (exit, _, err) = await Run(args, new FakeHandler());
         Assert.Equal(CliApp.ExitUsage, exit);
         Assert.Contains("エラー", err);
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("csv")]
+    public async Task Api_error_writes_nothing_and_keeps_existing_file(string format) {
+        var body = Encoding.UTF8.GetBytes("031,取得期間は指定可能な最大日数の範囲で指定してください。\n");
+        string[] args = ["diff", "--from", "2026-10-01", "--to", "2026-12-01", "-f", format];
+        var path = Path.GetTempFileName();
+        try {
+            await File.WriteAllTextAsync(path, "前回の結果");
+            var handler = new FakeHandler().Respond(HttpStatusCode.BadRequest, body).Respond(HttpStatusCode.BadRequest, body);
+
+            var (exit, output, err) = await Run(args, handler);
+            Assert.Equal(CliApp.ExitError, exit);
+            Assert.Equal("", output);
+            Assert.Contains("コード 031", err);
+
+            (exit, _, _) = await Run([.. args, "-o", path], handler);
+            Assert.Equal(CliApp.ExitError, exit);
+            Assert.Equal("前回の結果", await File.ReadAllTextAsync(path));
+        } finally {
+            File.Delete(path);
+        }
     }
 
     [Fact]

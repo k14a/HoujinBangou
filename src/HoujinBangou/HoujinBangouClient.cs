@@ -186,32 +186,37 @@ public sealed class HoujinBangouClient : IDisposable {
     }
 
     /// <summary>
-    /// エラー応答を例外にする。仕様書には「エラーコード及びエラーメッセージを CSV 形式で返す」とあるだけなので、
-    /// 本文が「コード,メッセージ」の形であると推測して解析し、合わなければ本文をそのままメッセージにする。
-    /// 文字コードは UTF-8 を試し、不正なバイト列なら Shift_JIS とみなす（推測）。
+    /// エラー応答を例外にする。HTTP 400 の本文は「コード,メッセージ」の行が 1 つ以上並ぶ CSV
+    /// （ヘッダー行なし・引用符なし・UTF-8・改行は LF。2026-12-25 に実際の API で確認）。
+    /// 404 などの本文は HTML なので、CSV として読めなければ本文をそのままメッセージにする。
+    /// 不正な UTF-8 なら念のため Shift_JIS とみなす。
     /// </summary>
     internal static async Task<HoujinBangouApiException> CreateApiExceptionAsync(HttpResponseMessage response, CancellationToken cancellationToken) {
         var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         var body = DecodeErrorBody(bytes).Trim();
-        var (code, message) = ParseErrorBody(body);
-        return new HoujinBangouApiException(response.StatusCode, code, message);
+        var errors = ParseErrorBody(body);
+        if (errors.Count > 0) {
+            return new HoujinBangouApiException(response.StatusCode, errors);
+        }
+
+        // HTML のエラーページ等は長すぎるので切り詰める
+        var message = body.Length == 0 ? null : body.Length > 200 ? body[..200] + "…" : body;
+        return new HoujinBangouApiException(response.StatusCode, null, message);
     }
 
-    internal static (string? Code, string? Message) ParseErrorBody(string body) {
-        if (body.Length == 0) {
-            return (null, null);
-        }
-
-        var firstLine = body.Split('\n', 2)[0].Trim().TrimEnd('\r');
-        var comma = firstLine.IndexOf(',');
-        if (comma > 0) {
-            var code = firstLine[..comma].Trim().Trim('"');
+    /// <summary>「コード,メッセージ」の行を読む。1 行目がその形でなければ空を返す。</summary>
+    internal static IReadOnlyList<HoujinBangouApiErrorDetail> ParseErrorBody(string body) {
+        var errors = new List<HoujinBangouApiErrorDetail>();
+        foreach (var line in body.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+            var comma = line.IndexOf(',');
+            var code = comma > 0 ? line[..comma].Trim().Trim('"') : "";
             if (code.Length is >= 3 and <= 4 && code.All(char.IsAsciiDigit)) {
-                return (code, firstLine[(comma + 1)..].Trim().Trim('"'));
+                errors.Add(new(code, line[(comma + 1)..].Trim().Trim('"')));
+            } else if (errors.Count == 0) {
+                return [];
             }
         }
-        // HTML のエラーページ等は長すぎるので切り詰める
-        return (null, body.Length > 200 ? body[..200] + "…" : body);
+        return errors;
     }
 
     private static string DecodeErrorBody(byte[] bytes) {
