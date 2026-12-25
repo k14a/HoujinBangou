@@ -10,7 +10,7 @@ import httpx
 
 from houjin_bangou import HoujinBangouClient
 
-DATA = Path(__file__).parent / "data"
+DATA = Path(__file__).parents[2] / "testdata"
 
 
 class FakeApi:

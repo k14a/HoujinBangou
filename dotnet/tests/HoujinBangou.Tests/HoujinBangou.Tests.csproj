@@ -17,6 +17,6 @@
     <ProjectReference Include="../../src/HoujinBangou.Cli/HoujinBangou.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="TestData/**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../testdata/**" LinkBase="TestData" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

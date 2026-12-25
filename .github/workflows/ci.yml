@@ -6,16 +6,55 @@ on:
   pull_request:
 
 jobs:
-  build:
+  dotnet:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dotnet
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           # SDK は global.json（10.0）、テスト実行用に .NET 8 ランタイムも入れる
-          global-json-file: global.json
+          global-json-file: dotnet/global.json
           dotnet-version: 8.0.x
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
       - run: dotnet test --no-build -c Release
       - run: dotnet pack --no-build -c Release -o artifacts
+
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: pytest
+
+  # C# 版と Python 版の houjin に同じ入力を通し、出力が一致するかを比べる
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: dotnet/global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: dotnet build src/HoujinBangou.Cli -c Release -f net10.0
+        working-directory: dotnet
+      - run: pip install -e .
+        working-directory: python
+      - run: scripts/compare_with_csharp.sh

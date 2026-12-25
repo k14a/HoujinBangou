@@ -3,12 +3,18 @@
 # CSV はバイト単位、JSON は内容（パース結果）で比べる。
 # C# 版は JSON の一部の文字（& " や JIS 第一・第二水準外の文字など）を \uXXXX にエスケープするため、バイト単位では比べない。
 #
-# 使い方: scripts/compare_with_csharp.sh <C# 版 houjin のコマンド> [追加の入力ファイル...]
-#   例: scripts/compare_with_csharp.sh "dotnet ../HoujinBangou/src/HoujinBangou.Cli/bin/Release/net10.0/houjin.dll"
+# 使い方: scripts/compare_with_csharp.sh [追加の入力ファイル...]
+#   先に C# 版を Release でビルドし（dotnet/ で dotnet build -c Release）、Python 版を入れておく（python/ で pip install -e .）。
+#   別の場所の houjin を使うときは、環境変数 CS（C# 版）・PY（Python 版）でコマンドを指定する。
 set -u
-CS=$1; shift
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CS=${CS:-dotnet $ROOT/dotnet/src/HoujinBangou.Cli/bin/Release/net10.0/houjin.dll}
 PY=${PY:-houjin}
-DATA=$(dirname "$0")/../tests/data
+DATA=$ROOT/testdata
+# 起動できないまま比べると「両方とも空」で一致してしまうので、先に確かめる
+for cmd in "$CS" "$PY"; do
+  $cmd --help >/dev/null || { echo "起動できません: $cmd" >&2; exit 2; }
+done
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail=0
 

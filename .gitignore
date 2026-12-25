@@ -1,0 +1,11 @@
+# 言語ごとの除外は dotnet/.gitignore と python/.gitignore に書く
+
+# アプリケーションID などの秘密情報（.env.example はコミットする）
+.env
+.env.*
+!.env.example
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/

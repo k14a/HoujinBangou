@@ -1,18 +1,23 @@
 # HoujinBangou
 
-国税庁 [法人番号システム Web-API](https://www.houjin-bangou.nta.go.jp/) (Ver.4) の .NET クライアントライブラリと CLI です。
-.NET client library and CLI for the Japan National Tax Agency Corporate Number (Houjin Bangou) Web-API v4.
+国税庁 [法人番号システム Web-API](https://www.houjin-bangou.nta.go.jp/) (Ver.4) と、法人番号公表サイトの一括ダウンロードファイルを扱うライブラリと CLI です。C# 版と Python 版があります。
+Client libraries (.NET / Python) and CLI for the Japan National Tax Agency Corporate Number (Houjin Bangou) Web-API v4 and bulk download files.
 
 > **非公式**のライブラリです。国税庁とは関係ありません。
 
+| | C# 版 | Python 版 |
+| --- | --- | --- |
+| 使い方（ライブラリ） | [dotnet/README.md](dotnet/README.md) | [python/README.md](python/README.md) |
+| パッケージ名（未公開） | `HoujinBangou`、CLI は `HoujinBangou.Cli` | `houjin-bangou` |
+| 対象 | .NET 8 以降 | Python 3.10 以降 |
+
 - 3 つの機能すべてに対応: 法人番号指定 (`/num`)、取得期間指定 (`/diff`)、法人名指定 (`/name`)
-- 応答は XML (type=12、Unicode) で受け取り、型付きの `Corporation` に変換
-- 2,000 件ごとの分割応答を `IAsyncEnumerable<Corporation>` で自動的にたどって全件取得
-- API のエラー（HTTP ステータス・エラーコード・メッセージ）を `HoujinBangouApiException` で返す
+- 2,000 件ごとの分割応答を自動でたどって全件取得
 - CLI `houjin` で JSON / CSV / TSV に出力
 - 法人番号の一覧ファイル（CSV / TSV / JSON）から、Web-API でも一括ファイルでもまとめて取得
+- 一括ファイル（全件・差分データ）の読み込みと、差分の抜け・PGP 署名の確認
 
-対象: .NET 8 以降（net8.0 / net10.0 向けにビルド）
+CLI の使い方と、両版に共通の説明はこのページにまとめています。
 
 ## アプリケーションID
 
@@ -26,50 +31,9 @@ export HOUJIN_BANGOU_APP_ID=xxxxxxxxxxxxx
 `.env` ファイルで管理する場合は、`.env.example` を `.env` にコピーして値を入れ、シェルに読み込んでください（`set -a; . ./.env; set +a`）。
 `.env` は `.gitignore` で除外されています。CLI・ライブラリは `.env` を自動では読みません。
 
-## ライブラリの使い方
-
-```csharp
-using HoujinBangou;
-
-var options = HoujinBangouClientOptions.FromEnvironment(); // HOUJIN_BANGOU_APP_ID を読む
-using var client = new HoujinBangouClient(options);        // HttpClient を渡すコンストラクタもあります
-
-// 法人番号で取得（最大 10 件）
-var result = await client.GetByNumberAsync(["7000012050002"], includeHistory: false);
-foreach (var c in result.Corporations)
-    Console.WriteLine($"{c.CorporateNumber} {c.Name} {c.PrefectureName}{c.CityName}{c.StreetNumber}");
-
-// 取得期間を指定して、分割された結果をすべて取得
-await foreach (var c in client.GetAllDiffAsync(new DiffQuery
-{
-    From = new DateOnly(2026, 12, 1),
-    To = new DateOnly(2026, 12, 14),
-    Address = "13",                                   // 東京都
-    Kinds = [CorporationCategory.RegisteredCorporation],
-}))
-{
-    Console.WriteLine(c.Name);
-}
-
-// 法人名で検索（部分一致）
-var found = await client.SearchByNameAsync(new NameQuery
-{
-    Name = "サンプル",
-    Mode = NameSearchMode.Partial,
-    IncludeClosed = false,
-});
-```
-
-- コード値（処理区分・法人種別・閉鎖事由）は API の値の文字列のまま持っています。名称は `CodeTables.Process` / `CodeTables.Kind` / `CodeTables.CloseCause` で引けます。
-- 法人番号のチェックデジットは `CorporateNumber.IsValid("7000012050002")` で検証できます。
-- 分割取得の間隔は `HoujinBangouClientOptions.DivisionRequestInterval` で指定できます（既定 0。短時間の大量アクセスは利用規約で禁止されています）。
-- 例外メッセージにアプリケーションIDは含めません。
-
 ## CLI の使い方
 
-```sh
-dotnet tool install --global HoujinBangou.Cli   # NuGet 公開後。いまはローカルでビルドして使う
-```
+C# 版と Python 版のどちらを入れても、コマンド名（`houjin`）・オプション・出力は同じです。入れ方は [dotnet/README.md](dotnet/README.md) と [python/README.md](python/README.md) を見てください。
 
 ```sh
 houjin num 7000012050002 5111101000006            # JSON で出力
@@ -122,7 +86,7 @@ houjin template customers.csv   # 見出しと記入例の入った雛形を作�
 - `num --list` は重複を除いて 1,000 件を超えると、API を呼ばずに全件データ（zip）の利用を案内して終わります（終了コード 2）。
   1,000 件は API の 100 回分で、既定の間隔では約 2 分です。短時間の大量アクセスは利用規約（第9条）で禁止されていて、
   アクセス数が多いと制限される（HTTP 403）ため、独自に決めた値です。
-- 全国版の全件データ（Unicode 版、586 万件）から 5,000 件を抜き出すのに約 12 秒でした（クラウド環境、Release ビルド）。
+- 全国版の全件データ（Unicode 版、586 万件）から 5,000 件を抜き出すのにC# 版で約 12 秒、Python 版で約 81 秒でした（クラウド環境）。
 - 出力の順は、`num --list` では一覧ファイルの順、`file --list` では一括ファイルの順です。
 - 全件データは前月末時点の内容で、変更履歴は入っていません。`file` に全件と差分を並べて指定すると、同じ法人が複数行出ることがあります。
 
@@ -131,14 +95,6 @@ houjin template customers.csv   # 見出しと記入例の入った雛形を作�
 法人番号公表サイトからダウンロードできる都道府県ごとの全件データ・差分データ（zip）を、アプリケーションID なしで読めます。
 zip のまま、または展開した CSV / XML を指定します。CSV は **Unicode 版**を使ってください（Shift_JIS 版は JIS 第一・第二水準にない文字が置き換えられています）。
 
-```csharp
-await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip"))
-{
-    if (CodeTables.GetCategory(c.Kind) == CorporationCategory.RegisteredCorporation && c.CloseDate is null)
-        Console.WriteLine($"{c.CorporateNumber} {c.Name}");
-}
-```
-
 ```sh
 houjin file 11_saitama_all_20261130.zip --kind 03 --exclude-closed -f csv -o saitama.csv
 houjin file 11_saitama_all_20261130_01.zip 11_saitama_all_20261130_02.zip --address 11201 --name 工業
@@ -146,12 +102,12 @@ houjin file diff_20261208.zip --latest-only -f csv -o diff.csv
 ```
 
 - zip は展開せずにそのまま読みます。zip の中に XML が複数ある場合（全国版は `_01`〜`_06`）は名前の順に続けて読みます。
-- 1 件ずつ読むので、全件ファイル（全国版は展開すると XML 6.5 GB / CSV 1.27 GB）でもメモリに全部は載せません。全国版 XML の zip（586 万件）を CSV に変換して約 76 秒、メモリは最大 290 MB でした（クラウド環境、Release ビルド）。
+- 1 件ずつ読むので、全件ファイル（全国版は展開すると XML 6.5 GB / CSV 1.27 GB）でもメモリに全部は載せません。全国版 XML の zip（586 万件）を CSV に変換してC# 版で約 76 秒・最大 290 MB、Python 版で約 8 分・最大 26 MB でした（クラウド環境）。
 - CSV の文字コードは自動判定します（`--encoding utf8|sjis` で指定も可）。
 - 絞り込み: `--address`（都道府県 2 桁 / 市区町村 5 桁）、`--kind`（01〜04）、`--name`（部分一致）、`--exclude-closed`、`--exclude-hihyoji`、`--latest-only`
 - 差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が 0 の行）がまとめて入り、同じ法人番号が複数行出ます。
-  同じ法人の行は `changeDate` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `--latest-only`（ライブラリでは `c.Latest` が true の行だけを使う）を指定してください。
-  ライブラリの `CorporationChanges.GroupAsync` を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
+  同じ法人の行は `changeDate` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `--latest-only`を指定してください。
+  ライブラリの `CorporationChanges.GroupAsync`（Python 版は `group_changes`）を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
 - データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
 
 ### 差分ファイルがそろっているか調べる
@@ -173,37 +129,49 @@ houjin check diffs/ --all-date 2026-11-30  # 全件ファイルを置いてい�
 
 - 既定では、今日より前の最後の提供日までを調べます（今日の分はまだ出ていないことがあるため）。`--until` で変えられます。
 - 全件ファイル（2026-11-30）には、その日の差分の内容まで含まれていました（更新年月日の最大が 2026-11-30）。
-- `--verify` では、zip に入っている署名（.asc）が国税庁の公開鍵による正しい署名かも確かめます（外部ライブラリは使いません。ライブラリでは `BulkFileSignature.VerifyFileAsync`）。
+- `--verify` では、zip に入っている署名（.asc）が国税庁の公開鍵による正しい署名かも確かめます（外部ライブラリは使いません）。
   公開鍵は[法人番号公表サイトの「PGP公開鍵について」](https://www.houjin-bangou.nta.go.jp/pc/download/kokaikagi/index.html)に掲載されているもの（フィンガープリント `F410 9E82 1F0D E67C 4BA1 947C 4BCD 87A2 4D61 5230`）を埋め込んでいます。
-  展開した CSV・XML は、同じフォルダに `.asc` があれば確かめ、なければ「署名なし」と表示します。全国版の全件（Unicode 版 CSV、586 万行）を約 13 秒で確認できました。
-- 提供日は祝日を計算して求めています（2022〜2099 年の現行法。春分・秋分は近似式）。ライブラリでは `DiffFileCalendar`・`DiffCoverage.Check`・`BulkFileVerifier.VerifyAsync` が使えます。DB に反映した差分の日付を記録しておけば、`DiffCoverage.Check` で同じ確認ができます。
+  展開した CSV・XML は、同じフォルダに `.asc` があれば確かめ、なければ「署名なし」と表示します。全国版の全件（Unicode 版 CSV、586 万行）の確認は C# 版で約 13 秒、Python 版で約 74 秒でした。
+- 提供日は祝日を計算して求めています（2022〜2099 年の現行法。春分・秋分は近似式）。同じ確認はライブラリからもできます（各 README を参照）。
 
-## 開発
+## 実際の API で確認した仕様
 
-.NET 10 SDK が必要です（`global.json` で 10.0 系を指定）。テストは .NET 8 と .NET 10 の両方で実行するので、.NET 8 ランタイムも入れてください。
+公式資料だけでは確定できなかった点を、2026-12-25 に実際の API で確認しました（詳細は [TODO_ARCHIVE.md](TODO_ARCHIVE.md)）。
 
-```sh
-dotnet build
-dotnet test
-```
-
-テストは手作りのサンプル XML と保存した実際の応答（`tests/HoujinBangou.Tests/TestData`）、差し替えた `HttpMessageHandler` で行い、実際の API にはアクセスしません。
-
-### 実際の API で確認した仕様
-
-公式資料だけでは確定できなかった点を、2026-12-25 に実際の API で確認しました（詳細は [TODO.md](TODO.md)）。
-
-- HTTP 400 の本文は「`エラーコード,メッセージ`」の行が並ぶ CSV（ヘッダー行なし・引用符なし・UTF-8・改行は LF）。条件に誤りが複数あると、その数だけ行が返る（`HoujinBangouApiException.Errors` で全件を取れる）
+- HTTP 400 の本文は「`エラーコード,メッセージ`」の行が並ぶ CSV（ヘッダー行なし・引用符なし・UTF-8・改行は LF）。条件に誤りが複数あると、その数だけ行が返る（C# 版は `HoujinBangouApiException.Errors`、Python 版は `HoujinBangouApiError.errors` で全件を取れる）
 - 無効なアプリケーションID では HTTP 404 で、本文は HTML
 - `/name` の `mode` は部分一致が `2`。`0` はエラー（コード 112）になる
 - `/diff` に 50 日を超える期間を指定するとエラー（コード 031）になる。クライアントでは開始日 ≤ 終了日のみ確認し、上限は API 側の検証に任せている
 - 該当する法人番号がないときはエラーではなく、0 件の応答（HTTP 200）になる
 
-`kind` 01〜04 の意味と、取得元明示の文言（`HoujinBangouClient.Attribution`）は、公式資料と一致することを確認済みです。
+`kind` 01〜04 の意味と、取得元明示の文言（C# 版の `HoujinBangouClient.Attribution`、Python 版の `houjin_bangou.ATTRIBUTION`）は、公式資料と一致することを確認済みです。
+
+## 開発
+
+| フォルダ | 内容 |
+| --- | --- |
+| `dotnet/` | C# 版（ライブラリ・CLI・テスト） |
+| `python/` | Python 版（ライブラリ・CLI・テスト） |
+| `testdata/` | 両版のテストで共有するデータ |
+| `docs/` | データベースへの入れ方と SQL |
+| `scripts/` | 両版の出力を比べるスクリプト |
+
+**変更はまず C# 版で行い、同じ PR で Python 版にも移植します。** C# 版を正とします。
+CI では両版のテストに加えて、`scripts/compare_with_csharp.sh` で両版の CLI の出力が一致するかを PR ごとに確かめます。手元では次のように実行します。
+
+```sh
+(cd dotnet && dotnet build -c Release)
+(cd python && pip install -e ".[dev]")
+scripts/compare_with_csharp.sh
+```
+
+CSV / TSV とメッセージはバイト単位、JSON は内容で比べます（C# 版の JSON は `&` などを `\uXXXX` にエスケープするため）。
+
+今後の作業は [TODO.md](TODO.md)、終わった作業は [TODO_ARCHIVE.md](TODO_ARCHIVE.md) にあります。
 
 ## 出典・利用規約
 
-このライブラリを使ってサービスを公開する場合は、[Web-API 利用規約](https://www.houjin-bangou.nta.go.jp/documents/k-web-api-tetuduki.pdf) 第6条により、次の趣旨の文言をサービス内に表示する必要があります（`HoujinBangouClient.Attribution` に定数があります）。
+このライブラリを使ってサービスを公開する場合は、[Web-API 利用規約](https://www.houjin-bangou.nta.go.jp/documents/k-web-api-tetuduki.pdf) 第6条により、次の趣旨の文言をサービス内に表示する必要があります（C# 版は `HoujinBangouClient.Attribution`、Python 版は `houjin_bangou.ATTRIBUTION` に定数があります）。
 
 > このサービスは、国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、サービスの内容は国税庁によって保証されたものではない
 

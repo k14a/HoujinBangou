@@ -27,7 +27,7 @@ dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "types-defusedxml", "jpholiday>=0
 houjin = "houjin_bangou.cli:main"
 
 [project.urls]
-Repository = "https://github.com/k14a/houjin-bangou-py"
+Repository = "https://github.com/k14a/HoujinBangou"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/houjin_bangou"]
