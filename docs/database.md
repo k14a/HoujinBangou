@@ -1,6 +1,6 @@
 # 一括ファイルをデータベースに入れる
 
-HoujinBangou はデータベースに依存しません。使う DB は人によって違うため、ライブラリは「ファイルを読み、差分を法人ごとにまとめる」ところまでを受け持ち、書き込みは利用者の SQL や ORM で行います。
+HoujinBangou はデータベースに依存しません。使う DB は人によって違うため、ライブラリは「ファイルを読み、差分を法人ごとにまとめる」ところまでを受け持ち、書き込みは利用者の SQL や ORM で行います。C# 版と Python 版で CLI と SQL は共通です。
 
 やり方は 2 つあります。
 
@@ -50,7 +50,7 @@ houjin file diff_20261208.zip -f csv | psql -v source_date=2026-12-08 -f docs/sq
 
 ## 2. ライブラリで読み、自分のコードで書き込む
 
-`CorporationChanges.GroupAsync` で、差分の行を法人ごとの `CorporationChange`（`Latest`: 最新の 1 行、`History`: 過去情報の行、`Rows`: 全行）にまとめられます。あとは使っている DB や ORM で書き込みます。
+`CorporationChanges.GroupAsync`（Python 版は `group_changes`）で、差分の行を法人ごとの `CorporationChange`（`Latest` / `latest`: 最新の 1 行、`History` / `history`: 過去情報の行、`Rows` / `rows`: 全行）にまとめられます。あとは使っている DB や ORM で書き込みます。
 
 ```csharp
 var rows = CorporationFile.ReadAsync("diff_20261208.zip");
@@ -61,5 +61,13 @@ await foreach (var change in CorporationChanges.GroupAsync(rows))
 }
 ```
 
-- 同じ法人の行は続けて並んでいる前提で、前から順にまとめます。前提が崩れていた場合（同じ法人の行が離れて出てくる、最新の行がちょうど 1 行でない）は `FormatException` になります。
-- 全件ファイルは 1 法人 1 行なので、まとめずに `CorporationFile.ReadAsync` の結果をそのまま書き込めば足ります。
+```python
+from houjin_bangou import group_changes, read_file
+
+for change in group_changes(read_file("diff_20261208.zip")):
+    # 例: 現在の状態のテーブルを法人番号で upsert する（upsert は利用者側の実装）
+    repository.upsert(change.latest)
+```
+
+- 同じ法人の行は続けて並んでいる前提で、前から順にまとめます。前提が崩れていた場合（同じ法人の行が離れて出てくる、最新の行がちょうど 1 行でない）は `FormatException`（Python 版は `HoujinBangouFormatError`）になります。
+- 全件ファイルは 1 法人 1 行なので、まとめずに `CorporationFile.ReadAsync`（Python 版は `read_file`）の結果をそのまま書き込めば足ります。
