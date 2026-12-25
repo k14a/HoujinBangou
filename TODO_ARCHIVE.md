@@ -27,6 +27,7 @@
 
 - [x] C# 版に `DiffFileComparison.Compare` と `houjin check --api` を追加（2026-12-25）。同じ日のファイルが複数あっても、API からの取得は 1 日 1 回
 - [x] Python 版へ移植（2026-12-25）。`compare_diff_file` と `houjin check --api`
+- [x] 実際の API と 2026-12-08 の差分ファイル（Shift_JIS 版・Unicode 版・XML 版）で確認（2026-12-25）。3 つとも OK、7 行を除いた CSV では「7 行がファイルにありません」と報告。両版の出力は一致し、所要時間は 2 秒前後
 
 ## TODO: `/diff` の期間上限（50 日）を API を呼ぶ前に確かめる（2026-12-25）
 
