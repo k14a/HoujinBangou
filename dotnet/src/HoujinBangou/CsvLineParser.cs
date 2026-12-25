@@ -9,6 +9,10 @@ internal sealed class CsvLineParser(TextReader reader, char delimiter = ',') {
     /// <summary>読んだ行数（直前のレコードの最後の行番号）。</summary>
     public long LineNumber { get; private set; }
 
+    /// <summary>直前に読んだ（または読めなかった）レコードの最初の行番号。</summary>
+    public long RecordLine { get; private set; }
+
+    /// <summary>次のレコードを読む。ダブルクォートの対応が正しくなければ <see cref="FormatException"/>。</summary>
     public async Task<bool> ReadRecordAsync(List<string?> fields) {
         fields.Clear();
         var line = await reader.ReadLineAsync().ConfigureAwait(false);
@@ -17,7 +21,7 @@ internal sealed class CsvLineParser(TextReader reader, char delimiter = ',') {
         }
 
         this.LineNumber++;
-        var startLine = this.LineNumber;
+        this.RecordLine = this.LineNumber;
 
         var pos = 0;
         while (true) {
@@ -30,7 +34,7 @@ internal sealed class CsvLineParser(TextReader reader, char delimiter = ',') {
                         // 項目の中の改行
                         this._field.Append(line, pos, line.Length - pos).Append('\n');
                         line = await reader.ReadLineAsync().ConfigureAwait(false)
-                            ?? throw new FormatException($"{startLine} 行目のダブルクォートが閉じていません。");
+                            ?? throw UnbalancedQuotes();
                         this.LineNumber++;
                         pos = 0;
                         continue;
@@ -46,7 +50,7 @@ internal sealed class CsvLineParser(TextReader reader, char delimiter = ',') {
                 }
                 fields.Add(this._field.ToString());
                 if (pos < line.Length && line[pos] != delimiter) {
-                    throw new FormatException($"{this.LineNumber} 行目のダブルクォートの後ろに余分な文字があります。");
+                    throw UnbalancedQuotes();
                 }
             } else {
                 var next = line.IndexOf(delimiter, pos);
@@ -66,4 +70,6 @@ internal sealed class CsvLineParser(TextReader reader, char delimiter = ',') {
             }
         }
     }
+
+    private static FormatException UnbalancedQuotes() => new("ダブルクォートの対応が正しくありません");
 }

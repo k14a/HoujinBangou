@@ -4,10 +4,29 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import Enum
 
 
 class HoujinBangouFormatError(ValueError):
     """応答 XML や一括ファイルの形式が想定と違う（C# 版の FormatException に相当）。"""
+
+
+class BulkFileErrorReason(Enum):
+    """一括ファイルを読めなかった理由。"""
+
+    NOT_BULK_FILE = "not_bulk_file"
+    """一括ファイルではない（別の種類のファイル、一覧ファイル、別のソフトで保存し直したファイルなど）。"""
+    CORRUPTED = "corrupted"
+    """空、途中で切れている、または壊れている。"""
+
+
+class BulkFileFormatError(HoujinBangouFormatError):
+    """指定されたファイルが、国税庁の一括ファイルとして読めない（C# 版の CorporationFileFormatException に相当）。"""
+
+    def __init__(self, message: str, reason: BulkFileErrorReason) -> None:
+        super().__init__(message)
+        self.reason = reason
+        """読めなかった理由。"""
 
 
 _STATUS_DETAIL = {

@@ -17,6 +17,9 @@ internal sealed class NumberList {
     /// <summary>重複を除いた法人番号（ファイルに出てきた順）。</summary>
     public IReadOnlyList<string> Numbers => this._numbers;
 
+    private const string BulkFileHint =
+        "国税庁の一括ファイルから取り出すときは、houjin file <一括ファイル> --list <一覧ファイル> の形で指定してください。";
+
     /// <summary>ファイルを読む。形式は拡張子（.csv / .tsv / .json）で決める。</summary>
     public static async Task<NumberList> ReadAsync(string path, string? column, CancellationToken ct) {
         if (!File.Exists(path)) {
@@ -25,8 +28,11 @@ internal sealed class NumberList {
 
         var ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext is not (".csv" or ".tsv" or ".json")) {
-            throw new UsageException($"--list には .csv / .tsv / .json のファイルを指定してください: {path}");
+            var message = $"--list には .csv / .tsv / .json のファイルを指定してください: {path}";
+            throw new UsageException(ext is ".zip" or ".xml" ? $"{message}\n{BulkFileHint}" : message);
         }
+
+        await CheckContentAsync(CorporationFile.ReadHead(path), ext, path);
 
         var text = Decode(await File.ReadAllBytesAsync(path, ct));
         var list = new NumberList();
@@ -37,6 +43,37 @@ internal sealed class NumberList {
         }
 
         return list;
+    }
+
+    /// <summary>先頭だけを見て、一覧ファイルではないものを止める（一括ファイルは 1 GB を超えるので、全体を読む前に調べる）。</summary>
+    private static async Task CheckContentAsync(byte[] head, string ext, string path) {
+        var content = FileContent.Describe(head);
+        if (content == FileContent.Empty) {
+            throw new UsageException($"一覧ファイルが空です: {path}");
+        }
+
+        if (content is null && await IsBulkCsvAsync(head)) {
+            throw new UsageException($"--list に指定したのは国税庁の一括ファイルです: {path}\n{BulkFileHint}");
+        }
+
+        if (content is null or FileContent.Utf16 || (content == FileContent.Json && ext == ".json")) {
+            return;
+        }
+
+        var kind = ext[1..].ToUpperInvariant();
+        throw new UsageException($"一覧ファイルが {kind} ではありません。中身は「{content}」のようです: {path}");
+    }
+
+    private static async Task<bool> IsBulkCsvAsync(byte[] head) {
+        var end = Array.IndexOf(head, (byte)'\n');
+        var fields = new List<string?>();
+        try {
+            await new CsvLineParser(new StringReader(Decode(end < 0 ? head : head[..end]))).ReadRecordAsync(fields);
+        } catch (FormatException) {
+            return false;
+        }
+
+        return FileContent.IsBulkRow(fields);
     }
 
     /// <summary>形式の誤り・空欄・重複を知らせる。</summary>
@@ -91,8 +128,12 @@ internal sealed class NumberList {
         int? index = null;
         while (true) {
             var line = parser.LineNumber + 1;
-            if (!await parser.ReadRecordAsync(fields)) {
-                break;
+            try {
+                if (!await parser.ReadRecordAsync(fields)) {
+                    break;
+                }
+            } catch (FormatException ex) {
+                throw new FormatException($"{path} の {line} 行目を読めません（{ex.Message}）。");
             }
 
             if (fields.All(string.IsNullOrWhiteSpace)) {

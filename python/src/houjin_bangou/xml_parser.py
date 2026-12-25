@@ -32,13 +32,18 @@ def _child_text(parent: Element, name: str) -> str | None:
     return None
 
 
+def _subject(name: str) -> str:
+    """メッセージの主語。英字の項目名のあとだけ空白を入れる（「count が」「5 列目が」）。"""
+    return f"{name} " if name[-1].isascii() else name
+
+
 def parse_int(text: str | None, name: str) -> int:
     """数値項目を読む。空なら 0。"""
     if text is None:
         return 0
     s = text.strip()
     if not s.isascii() or not s.isdigit():
-        raise HoujinBangouFormatError(f"{name} が数値ではありません: {text}")
+        raise HoujinBangouFormatError(f"{_subject(name)}が数値ではありません: {text}")
     return int(s)
 
 
@@ -52,7 +57,7 @@ def parse_date(text: str | None, name: str) -> date | None:
             raise ValueError
         return date.fromisoformat(s)
     except ValueError:
-        raise HoujinBangouFormatError(f"{name} の日付形式が不正です: {text}") from None
+        raise HoujinBangouFormatError(f"{_subject(name)}の日付形式が不正です: {text}") from None
 
 
 def parse_flag(text: str | None) -> bool:

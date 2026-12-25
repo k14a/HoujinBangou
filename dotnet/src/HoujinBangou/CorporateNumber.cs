@@ -6,7 +6,7 @@ public static class CorporateNumber {
     /// 13 桁の半角数字で、先頭 1 桁のチェックデジットが正しいかどうかを返す。
     /// </summary>
     public static bool IsValid(string? number) {
-        if (number is null || number.Length != 13 || !number.All(IsAsciiDigit)) {
+        if (number is null || !IsThirteenDigits(number)) {
             return false;
         }
 
@@ -33,6 +33,9 @@ public static class CorporateNumber {
         }
         return 9 - sum % 9;
     }
+
+    /// <summary>13 桁の半角数字か（チェックデジットは見ない）。</summary>
+    internal static bool IsThirteenDigits(string? s) => s is { Length: 13 } && !s.AsSpan().ContainsAnyExceptInRange('0', '9');
 
     private static bool IsAsciiDigit(char c) => c is >= '0' and <= '9';
 }

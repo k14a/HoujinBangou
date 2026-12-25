@@ -21,6 +21,8 @@ from functools import lru_cache
 from os import PathLike
 from typing import IO
 
+from houjin_bangou.bulk_file import is_data_entry
+
 PUBLIC_KEY_FINGERPRINT = "F4109E821F0DE67C4BA1947C4BCD87A24D615230"
 """国税庁の公開鍵のフィンガープリント（法人番号公表サイトの掲載値。鍵ID 4D615230、RSA 2048bit、有効期限なし）。"""
 
@@ -133,7 +135,7 @@ def verify_file_signatures(path: str | PathLike[str]) -> list[SignatureCheck]:
     if path.lower().endswith(".zip"):
         with zipfile.ZipFile(path) as z:
             names = set(z.namelist())
-            for entry in sorted(n for n in names if os.path.splitext(n)[1].lower() in (".csv", ".xml")):
+            for entry in sorted(filter(is_data_entry, names)):
                 if entry + ".asc" not in names:
                     results.append(SignatureCheck(entry, SignatureStatus.MISSING))
                     continue

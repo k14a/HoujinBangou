@@ -3,7 +3,7 @@
 C# 版 HoujinBangou（https://github.com/k14a/HoujinBangou）の Python 移植。
 """
 
-from houjin_bangou.bulk_file import CsvEncoding, read_csv, read_file, read_xml
+from houjin_bangou.bulk_file import CsvEncoding, check_file_format, read_csv, read_file, read_xml
 from houjin_bangou.bulk_files import (
     DIFF_RETENTION_DAYS,
     BulkFileKind,
@@ -23,7 +23,13 @@ from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory,
 from houjin_bangou.comparison import DiffFileComparisonResult, compare_diff_file
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import compute_check_digit, is_valid
-from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail, HoujinBangouFormatError
+from houjin_bangou.errors import (
+    BulkFileErrorReason,
+    BulkFileFormatError,
+    HoujinBangouApiError,
+    HoujinBangouApiErrorDetail,
+    HoujinBangouFormatError,
+)
 from houjin_bangou.models import Corporation, CorporationsResponse
 from houjin_bangou.queries import MAX_DIFF_PERIOD_DAYS, DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
 from houjin_bangou.signature import (
@@ -52,7 +58,10 @@ __all__ = [
     "DiffCoverageResult",
     "DiffFileComparisonResult",
     "compare_diff_file",
+    "BulkFileErrorReason",
+    "BulkFileFormatError",
     "BulkFileVerification",
+    "check_file_format",
     "BulkFileName",
     "BulkFileKind",
     "DIFF_RETENTION_DAYS",

@@ -66,6 +66,7 @@ for c in read_file("11_saitama_all_20261130.zip"):
 ```
 
 - 1 件ずつ読むので、全件ファイルでもメモリに全部は載せません。CSV の文字コードは自動判定します（`csv_encoding="utf8"` / `"sjis"` で指定も可）。
+- 一括ファイルとして読めないときは `BulkFileFormatError` を投げます。`reason` で「一括ファイルではない」（`NOT_BULK_FILE`）と「切れている・壊れている」（`CORRUPTED`）を見分けられます。読む前に形式だけを確かめるときは `check_file_format` を使います（先頭の 1 件だけを読むので、すぐに終わります）。
 - 差分ファイルから法人ごとに最新の 1 行だけを取るときは、`c.latest` が True の行だけを使います。`group_changes` は、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめます。データベースへの入れ方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md) を参照してください。
 - 差分がそろっているかの確認には `diff_provided_dates`・`check_diff_coverage`・`verify_bulk_file` が使えます。PGP 署名の確認は `verify_file_signatures` です。差分ファイルの行と `/diff` の行の突き合わせは `compare_diff_file` です。
 

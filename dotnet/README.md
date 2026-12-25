@@ -58,6 +58,7 @@ await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip")
 }
 ```
 
+- 一括ファイルとして読めないときは `CorporationFileFormatException` を投げます。`Error` で「一括ファイルではない」（`NotBulkFile`）と「切れている・壊れている」（`Corrupted`）を見分けられます。読む前に形式だけを確かめるときは `CorporationFile.CheckFormatAsync` を使います（先頭の 1 件だけを読むので、すぐに終わります）。
 - 差分ファイルから法人ごとに最新の 1 行だけを取るときは、`c.Latest` が true の行だけを使います。`CorporationChanges.GroupAsync` は、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめます。データベースへの入れ方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md) を参照してください。
 - 差分がそろっているかの確認には `DiffFileCalendar`・`DiffCoverage.Check`・`BulkFileVerifier.VerifyAsync` が使えます。DB に反映した差分の日付を記録しておけば、`DiffCoverage.Check` で `houjin check` と同じ確認ができます。PGP 署名の確認は `BulkFileSignature.VerifyFileAsync` です。差分ファイルの行と `/diff` の行の突き合わせは `DiffFileComparison.Compare` です。
 

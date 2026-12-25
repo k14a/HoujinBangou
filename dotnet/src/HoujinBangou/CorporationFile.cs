@@ -50,6 +50,11 @@ public static class CorporationFile {
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    private const string StreamName = "(stream)";
+
+    private static Encoding StrictShiftJis
+        => Encoding.GetEncoding(ShiftJis.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+
     /// <summary>Shift_JIS（コードページ 932）。</summary>
     internal static Encoding ShiftJis {
         get {
@@ -62,81 +67,209 @@ public static class CorporationFile {
     /// ファイルを読む。拡張子で形式を判断する（.zip / .csv / .xml）。
     /// zip の中の CSV・XML はエントリ名の順に読み、署名ファイル（.asc）などは読み飛ばす。
     /// </summary>
-    public static async IAsyncEnumerable<Corporation> ReadAsync(
-        string path, CorporationFileOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
-        options ??= new CorporationFileOptions();
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        switch (ext) {
-            case ".zip":
-                using (var zip = ZipFile.OpenRead(path)) {
-                    var entries = zip.Entries
-                        .Where(e => GetKind(e.FullName) is not null)
-                        .OrderBy(e => e.FullName, StringComparer.Ordinal)
-                        .ToList();
-                    if (entries.Count == 0) {
-                        throw new FormatException($"zip の中に CSV / XML ファイルがありません: {path}");
-                    }
+    /// <exception cref="CorporationFileFormatException">一括ファイルではない、または壊れている。</exception>
+    public static IAsyncEnumerable<Corporation> ReadAsync(
+        string path, CorporationFileOptions? options = null, CancellationToken cancellationToken = default)
+        => ReadCoreAsync(path, options ?? new CorporationFileOptions(), firstOnly: false, cancellationToken);
 
-                    foreach (var entry in entries) {
-                        await using var s = entry.Open();
-                        await foreach (var c in ReadStreamAsync(s, entry.FullName, GetKind(entry.FullName)!.Value, options, cancellationToken).ConfigureAwait(false)) {
-                            yield return c;
-                        }
-                    }
-                }
-                break;
-            case ".csv":
-            case ".xml":
-                await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true)) {
-                    await foreach (var c in ReadStreamAsync(fs, Path.GetFileName(path), GetKind(path)!.Value, options, cancellationToken).ConfigureAwait(false)) {
-                        yield return c;
-                    }
-                }
-                break;
-            default:
-                throw new FormatException($"対応していないファイルです（.zip / .csv / .xml を指定してください）: {path}");
+    /// <summary>
+    /// 一括ファイルとして読める形式かを調べ、違えば例外を投げる。
+    /// 中の CSV・XML ごとに最初の 1 件だけを読むので、大きなファイルでもすぐに終わる（途中の壊れは <see cref="ReadAsync"/> で読むときに分かる）。
+    /// </summary>
+    /// <exception cref="CorporationFileFormatException">一括ファイルではない、または壊れている。</exception>
+    public static async Task CheckFormatAsync(
+        string path, CorporationFileOptions? options = null, CancellationToken cancellationToken = default) {
+        options = (options ?? new CorporationFileOptions()) with { CsvEncodingResolved = null };
+        await foreach (var _ in ReadCoreAsync(path, options, firstOnly: true, cancellationToken).ConfigureAwait(false)) {
         }
     }
 
     /// <summary>CSV（ヘッダー行なし・30 列）をストリームから読む。</summary>
-    public static async IAsyncEnumerable<Corporation> ReadCsvAsync(
-        Stream stream, CsvFileEncoding encoding = CsvFileEncoding.Auto,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default) {
-        await foreach (var c in ReadCsvCoreAsync(stream, "(stream)", encoding, null, cancellationToken).ConfigureAwait(false)) {
-            yield return c;
+    public static IAsyncEnumerable<Corporation> ReadCsvAsync(
+        Stream stream, CsvFileEncoding encoding = CsvFileEncoding.Auto, CancellationToken cancellationToken = default)
+        => ReadCsvCoreAsync(stream, StreamName, StreamName, encoding, null, cancellationToken);
+
+    /// <summary>XML（ルート corporations の直下に corporation が並ぶ形式）をストリームから 1 件ずつ読む。</summary>
+    public static IAsyncEnumerable<Corporation> ReadXmlAsync(Stream stream, CancellationToken cancellationToken = default)
+        => ReadXmlCoreAsync(stream, StreamName, cancellationToken);
+
+    private static async IAsyncEnumerable<Corporation> ReadCoreAsync(
+        string path, CorporationFileOptions options, bool firstOnly, [EnumeratorCancellation] CancellationToken ct) {
+        var fileName = Path.GetFileName(path);
+        if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase)) {
+            using var zip = OpenZip(path);
+            foreach (var entry in GetDataEntries(zip, path)) {
+                var label = $"{fileName} の中の {entry.FullName}";
+                await using var s = OpenEntry(entry, label);
+                await foreach (var c in ReadStreamAsync(s, entry.FullName, label, options, ct).ConfigureAwait(false)) {
+                    yield return c;
+                    if (firstOnly) {
+                        break;
+                    }
+                }
+            }
+        } else if (GetKind(path) is not null) {
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
+            await foreach (var c in ReadStreamAsync(fs, fileName, fileName, options, ct).ConfigureAwait(false)) {
+                yield return c;
+                if (firstOnly) {
+                    break;
+                }
+            }
+        } else {
+            throw NotBulkFile($"対応していないファイルです（.zip / .csv / .xml を指定してください）: {path}");
         }
     }
 
-    /// <summary>XML（ルート corporations の直下に corporation が並ぶ形式）をストリームから 1 件ずつ読む。</summary>
-    public static async IAsyncEnumerable<Corporation> ReadXmlAsync(
-        Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default) {
-        using var reader = XmlReader.Create(stream, XmlSettings);
-        await reader.MoveToContentAsync().ConfigureAwait(false);
-        if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "corporations") {
-            throw new FormatException($"ルート要素が corporations ではありません: {reader.LocalName}");
+    /// <summary>中身の種類を推測するために、ファイルの先頭を読む。</summary>
+    internal static byte[] ReadHead(string path) {
+        var head = new byte[DetectBytes];
+        using var fs = File.OpenRead(path);
+        return head[..fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)];
+    }
+
+    private static ZipArchive OpenZip(string path) {
+        try {
+            var zip = ZipFile.OpenRead(path);
+            try {
+                _ = zip.Entries; // 一覧が壊れていれば、ここで分かる
+                return zip;
+            } catch {
+                zip.Dispose();
+                throw;
+            }
+        } catch (InvalidDataException ex) {
+            var content = FileContent.Describe(ReadHead(path));
+            throw content switch {
+                FileContent.Empty => Corrupted($"{Path.GetFileName(path)} は空のファイルです。", ex),
+                FileContent.Zip or FileContent.Office => Corrupted($"{Path.GetFileName(path)} は zip として読めません（途中で切れています）。", ex),
+                null => NotBulkFile($"{Path.GetFileName(path)} は zip ではありません。", ex),
+                _ => NotBulkFile($"{Path.GetFileName(path)} は zip ではありません。中身は「{content}」のようです。", ex),
+            };
+        }
+    }
+
+    private static List<ZipArchiveEntry> GetDataEntries(ZipArchive zip, string path) {
+        var name = Path.GetFileName(path);
+        if (zip.GetEntry("[Content_Types].xml") is not null) {
+            throw NotBulkFile($"{name} の中身は「{FileContent.Office}」のようです。");
         }
 
-        if (reader.IsEmptyElement) {
-            yield break;
+        var entries = zip.Entries
+            .Where(e => IsDataEntry(e.FullName))
+            .OrderBy(e => e.FullName, StringComparer.Ordinal)
+            .ToList();
+        if (entries.Count > 0) {
+            return entries;
         }
 
-        await reader.ReadAsync().ConfigureAwait(false);
+        throw zip.Entries.Any(e => Path.GetExtension(e.FullName).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            ? NotBulkFile($"{name} の中に zip が入っています。展開して、中の zip を指定してください。")
+            : NotBulkFile($"zip の中に CSV / XML ファイルがありません: {path}");
+    }
+
+    private static Stream OpenEntry(ZipArchiveEntry entry, string label) {
+        try {
+            return entry.Open();
+        } catch (InvalidDataException ex) {
+            throw BrokenEntry(label, ex);
+        }
+    }
+
+    private static async IAsyncEnumerable<Corporation> ReadXmlCoreAsync(
+        Stream stream, string label, [EnumeratorCancellation] CancellationToken ct) {
+        var head = new byte[DetectBytes];
+        int headLength;
+        try {
+            headLength = await ReadAtLeastAsync(stream, head, ct).ConfigureAwait(false);
+        } catch (InvalidDataException ex) {
+            throw BrokenEntry(label, ex);
+        }
+
+        using var reader = XmlReader.Create(new PrefixedStream(head, headLength, stream), XmlSettings);
+        var first = true;
+        while (true) {
+            ct.ThrowIfCancellationRequested();
+            Corporation? c;
+            try {
+                c = await ReadNextCorporationAsync(reader, isRoot: first, label, ct).ConfigureAwait(false);
+            } catch (XmlException ex) {
+                throw XmlError(ex, label, first ? FileContent.Describe(head.AsSpan(0, headLength)) : FileContent.Xml);
+            } catch (InvalidDataException ex) {
+                throw BrokenEntry(label, ex);
+            }
+
+            if (c is null) {
+                yield break;
+            }
+
+            yield return c;
+            first = false;
+        }
+    }
+
+    /// <summary>XML として読めなかったときの例外。<paramref name="content"/> は <see cref="FileContent.Describe"/> の結果。</summary>
+    internal static CorporationFileFormatException XmlError(XmlException ex, string label, string? content) => content switch {
+        FileContent.Xml => Corrupted($"{label} の {ex.LineNumber} 行目付近を XML として読めません。", ex),
+        FileContent.Empty => Corrupted($"{label} は空のファイルです。", ex),
+        null => NotBulkFile($"{label} は XML ではありません。", ex),
+        _ => NotBulkFile($"{label} は XML ではありません。中身は「{content}」のようです。", ex),
+    };
+
+    /// <summary>次の corporation 要素を読む。終わりなら null。</summary>
+    private static async Task<Corporation?> ReadNextCorporationAsync(XmlReader reader, bool isRoot, string label, CancellationToken ct) {
+        if (isRoot) {
+            await reader.MoveToContentAsync().ConfigureAwait(false);
+            if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "corporations") {
+                throw NotBulkFile($"{label} のルート要素が corporations ではありません: {reader.LocalName}");
+            }
+
+            if (reader.IsEmptyElement) {
+                return null;
+            }
+
+            await reader.ReadAsync().ConfigureAwait(false);
+        }
 
         while (!reader.EOF) {
-            cancellationToken.ThrowIfCancellationRequested();
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "corporation") {
-                var element = (XElement)await XNode.ReadFromAsync(reader, cancellationToken).ConfigureAwait(false);
-                yield return CorporationXmlParser.ParseCorporation(element);
-            } else if (reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "corporations") {
-                yield break;
-            } else if (reader.NodeType == XmlNodeType.Element) {
+                var element = (XElement)await XNode.ReadFromAsync(reader, ct).ConfigureAwait(false);
+                Corporation c;
+                try {
+                    c = CorporationXmlParser.ParseCorporation(element);
+                } catch (FormatException ex) {
+                    throw new CorporationFileFormatException($"{label} の {ex.Message}", isRoot ? CorporationFileError.NotBulkFile : CorporationFileError.Corrupted, ex);
+                }
+
+                return CorporateNumber.IsThirteenDigits(c.CorporateNumber)
+                    ? c
+                    : throw new CorporationFileFormatException(
+                        $"{label} の corporateNumber が 13 桁の法人番号ではありません: {c.CorporateNumber}",
+                        isRoot ? CorporationFileError.NotBulkFile : CorporationFileError.Corrupted);
+            }
+
+            if (reader.NodeType == XmlNodeType.EndElement && reader.LocalName == "corporations") {
+                return null;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element) {
                 await reader.SkipAsync().ConfigureAwait(false); // Web-API 応答のヘッダー要素（lastUpdateDate など）
             } else {
                 await reader.ReadAsync().ConfigureAwait(false);
             }
         }
+
+        return null;
     }
+
+    private static CorporationFileFormatException NotBulkFile(string message, Exception? inner = null)
+        => new(message, CorporationFileError.NotBulkFile, inner);
+
+    private static CorporationFileFormatException Corrupted(string message, Exception? inner = null)
+        => new(message, CorporationFileError.Corrupted, inner);
+
+    private static CorporationFileFormatException BrokenEntry(string label, Exception inner)
+        => Corrupted($"{label} を取り出せません（zip が壊れているか、対応していない圧縮方式です）。", inner);
 
     private enum FileKind { Csv, Xml }
 
@@ -146,41 +279,121 @@ public static class CorporationFile {
         _ => null,
     };
 
+    /// <summary>zip の中のデータファイルか。macOS が zip に入れる付属ファイル（__MACOSX/、._ で始まる名前）は除く。</summary>
+    internal static bool IsDataEntry(string name)
+        => GetKind(name) is not null
+            && !name.StartsWith("__MACOSX/", StringComparison.Ordinal)
+            && !Path.GetFileName(name).StartsWith("._", StringComparison.Ordinal);
+
     private static IAsyncEnumerable<Corporation> ReadStreamAsync(
-        Stream stream, string name, FileKind kind, CorporationFileOptions options, CancellationToken ct)
-        => kind == FileKind.Csv
-            ? ReadCsvCoreAsync(stream, name, options.CsvEncoding, options.CsvEncodingResolved, ct)
-            : ReadXmlAsync(stream, ct);
+        Stream stream, string name, string label, CorporationFileOptions options, CancellationToken ct)
+        => GetKind(name) == FileKind.Csv
+            ? ReadCsvCoreAsync(stream, name, label, options.CsvEncoding, options.CsvEncodingResolved, ct)
+            : ReadXmlCoreAsync(stream, label, ct);
 
     private static async IAsyncEnumerable<Corporation> ReadCsvCoreAsync(
-        Stream stream, string name, CsvFileEncoding encoding, Action<string, bool>? resolved,
+        Stream stream, string name, string label, CsvFileEncoding encoding, Action<string, bool>? resolved,
         [EnumeratorCancellation] CancellationToken ct) {
         // 判定のために先頭を読んだ分も含めて読み直せるよう、読んだバイトを前に付け直す
         var head = new byte[DetectBytes];
-        var headLength = await ReadAtLeastAsync(stream, head, ct).ConfigureAwait(false);
+        int headLength;
+        try {
+            headLength = await ReadAtLeastAsync(stream, head, ct).ConfigureAwait(false);
+        } catch (InvalidDataException ex) {
+            throw BrokenEntry(label, ex);
+        }
+
         var isShiftJis = encoding switch {
             CsvFileEncoding.Utf8 => false,
             CsvFileEncoding.ShiftJis => true,
             _ => !LooksLikeUtf8(head.AsSpan(0, headLength), endOfStream: headLength < head.Length),
         };
-        resolved?.Invoke(name, isShiftJis);
 
-        var combined = new PrefixedStream(head, headLength, stream);
-        using var reader = new StreamReader(combined, isShiftJis ? ShiftJis : new UTF8Encoding(false), detectEncodingFromByteOrderMarks: !isShiftJis, bufferSize: 1 << 16);
+        // 文字コードに合わないバイトは、置き換えずにエラーにする（StreamReader に BOM を見せると置き換える設定に変わるので、先に除く）
+        var bom = isShiftJis ? 0 : headLength - FileContent.SkipBom(head.AsSpan(0, headLength)).Length;
+        using var reader = new StreamReader(
+            new PrefixedStream(head, headLength, stream, bom), isShiftJis ? StrictShiftJis : StrictUtf8,
+            detectEncodingFromByteOrderMarks: false, bufferSize: 1 << 16);
         var parser = new CsvLineParser(reader);
         var fields = new List<string?>(CsvColumnCount);
-        while (await parser.ReadRecordAsync(fields).ConfigureAwait(false)) {
+        var first = true;
+        while (true) {
             ct.ThrowIfCancellationRequested();
-            if (fields.Count == 1 && string.IsNullOrEmpty(fields[0])) {
-                continue; // 空行
+            string? problem = null;
+            Exception? inner = null;
+            var error = first ? CorporationFileError.NotBulkFile : CorporationFileError.Corrupted;
+            try {
+                if (!await parser.ReadRecordAsync(fields).ConfigureAwait(false)) {
+                    break;
+                }
+            } catch (FormatException ex) {
+                problem = $"{label} の {parser.RecordLine} 行目を CSV として読めません（{ex.Message}）。";
+                inner = ex;
+            } catch (DecoderFallbackException ex) {
+                problem = $"{label} に {(isShiftJis ? "Shift_JIS" : "UTF-8")} として読めない文字があります{(encoding == CsvFileEncoding.Auto ? "" : "（文字コードの指定が違う可能性があります）")}。";
+                error = CorporationFileError.Corrupted;
+                inner = ex;
+            } catch (InvalidDataException ex) {
+                throw BrokenEntry(label, ex);
             }
 
-            if (fields.Count != CsvColumnCount) {
-                throw new FormatException($"{name} の {parser.LineNumber} 行目の列数が {fields.Count} です（{CsvColumnCount} 列のはず）。");
+            if (problem is null) {
+                if (fields.Count == 1 && string.IsNullOrEmpty(fields[0])) {
+                    continue; // 空行
+                }
+
+                problem = fields.Count == CsvColumnCount
+                    ? null
+                    : $"{label} の {parser.LineNumber} 行目の列数が {fields.Count} です（{CsvColumnCount} 列のはず）。";
             }
 
-            yield return FromFields(fields, name, parser.LineNumber);
+            Corporation? c = null;
+            if (problem is null) {
+                try {
+                    c = FromFields(fields, label, parser.LineNumber);
+                } catch (FormatException ex) {
+                    problem = ex.Message;
+                }
+            }
+
+            if (c is null) {
+                // 最初の行から読めないときは、別のファイルを指定したとみて、中身が何かを伝える
+                if (first) {
+                    if (FileContent.Describe(head.AsSpan(0, headLength)) is { } content) {
+                        throw NotBulkFile($"{label} は CSV ではありません。中身は「{content}」のようです。", inner);
+                    }
+
+                    if (inner is null && DescribeCsv(fields) is { } csv) {
+                        throw NotBulkFile($"{label} は国税庁の一括ファイルではありません。{csv}のようです。");
+                    }
+                }
+
+                throw new CorporationFileFormatException(problem!, error, inner);
+            }
+
+            if (first) {
+                resolved?.Invoke(name, isShiftJis);
+                first = false;
+            }
+
+            yield return c;
         }
+
+        if (first) {
+            throw Corrupted($"{label} は空のファイルです。");
+        }
+    }
+
+    /// <summary>一括ファイルではない CSV の最初の行から、よくある取り違えを見つける。</summary>
+    private static string? DescribeCsv(List<string?> fields) {
+        if (fields[0] == "sequenceNumber") {
+            return "houjin が出力した CSV";
+        }
+
+        return fields.Any(f => f?.Trim() is "法人番号" or "corporateNumber")
+            || (fields.Count == 1 && CorporateNumber.IsThirteenDigits(fields[0]?.Trim()))
+            ? "法人番号の一覧ファイル"
+            : null;
     }
 
     private static async Task<int> ReadAtLeastAsync(Stream stream, byte[] buffer, CancellationToken ct) {
@@ -247,9 +460,13 @@ public static class CorporationFile {
                 : throw new FormatException($"{name} の {line} 行目 {i + 1} 列目が数値ではありません: {s}");
         }
 
+        if (!CorporateNumber.IsThirteenDigits(f[1])) {
+            throw new FormatException($"{name} の {line} 行目 2 列目が 13 桁の法人番号ではありません: {f[1]}");
+        }
+
         return new Corporation {
             SequenceNumber = I(0),
-            CorporateNumber = f[1] ?? "",
+            CorporateNumber = f[1]!,
             Process = f[2] ?? "",
             Correct = Flag(3),
             UpdateDate = D(4),
@@ -282,8 +499,8 @@ public static class CorporationFile {
     }
 
     /// <summary>先に読んだバイト列のあとに、元のストリームの続きを返すストリーム。</summary>
-    private sealed class PrefixedStream(byte[] prefix, int prefixLength, Stream inner) : Stream {
-        private int _pos;
+    private sealed class PrefixedStream(byte[] prefix, int prefixLength, Stream inner, int start = 0) : Stream {
+        private int _pos = start;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
