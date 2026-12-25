@@ -66,6 +66,9 @@ file: zip のまま、または展開した CSV / XML を指定します。分�
 check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
        差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
        ダウンロードできます。--verify では中身と国税庁の PGP 署名（.asc）も調べます。
+       --api を付けると、差分ファイルごとに同じ日の /diff を取得し、API の行がすべてファイルにあるかを調べます
+       （1 日分につき 2 回ほど API を呼びます）。あとから訂正された法人の行は API では新しい日付に移るので、
+       ファイルのほうが行が多くても問題ありません。
        差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
 アプリケーションIDは環境変数 {APP_ID_ENVIRONMENT_VARIABLE} から読みます。
@@ -196,7 +199,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("convert", parents=[common], help="保存した応答 XML を変換する（API を呼ばない）")
     p.add_argument("file", metavar="応答XMLファイル")
 
-    p = sub.add_parser("check", help="全件ファイル以降の差分ファイルがそろっているかを調べる（ID 不要）")
+    p = sub.add_parser(
+        "check", help="全件ファイル以降の差分ファイルがそろっているかを調べる（--api のときだけ ID が必要）"
+    )
     p.add_argument("paths", nargs="+", metavar="一括ファイルかフォルダ")
     p.add_argument(
         "--until", type=_date, metavar="YYYY-MM-DD", help="どの日までの差分を調べるか（既定: 今日より前の最後の提供日）"
@@ -206,6 +211,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--today", type=_date, metavar="YYYY-MM-DD", help="今日の日付（既定: 日本時間の今日）")
     p.add_argument("--verify", action="store_true", help="中身も読み、一連番号の抜け・更新年月日・PGP 署名を調べる")
+    p.add_argument(
+        "--api", action="store_true", help="同じ日の /diff を取得し、API の行がすべてファイルにあるかを調べる"
+    )
+    p.add_argument(
+        "--interval",
+        type=_non_negative,
+        default=DEFAULT_INTERVAL_MS,
+        metavar="ミリ秒",
+        help=f"--api で続けて取得する間隔（既定: {DEFAULT_INTERVAL_MS}）",
+    )
 
     p = sub.add_parser("file", parents=[common, listing], help="法人番号公表サイトの一括ファイルを読む（ID 不要）")
     p.add_argument("files", nargs="+", metavar="一括ファイル")
@@ -470,12 +485,6 @@ def run(
             stdout.write(parser.format_help())
             return EXIT_USAGE
 
-        if args.command == "check":
-            try:
-                return EXIT_OK if run_check(args, stdout, stderr) else EXIT_ERROR
-            except CheckUsageError as e:
-                raise UsageError(str(e)) from None
-
         if args.command == "template":
             try:
                 write_template(args.path, args.force, stdout)
@@ -494,6 +503,15 @@ def run(
             c = (client_factory or _default_client)(app_id, interval)
             clients.append(c)
             return c
+
+        if args.command == "check":
+            try:
+                return EXIT_OK if run_check(args, stdout, stderr, create_client) else EXIT_ERROR
+            except CheckUsageError as e:
+                raise UsageError(str(e)) from None
+            finally:
+                for c in clients:
+                    c.close()
 
         number_list = _read_list(args, stderr) if args.command in ("num", "file") else None
         found: set[str] = set()

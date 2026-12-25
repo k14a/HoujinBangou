@@ -191,4 +191,99 @@ public class BulkFilesTests : IDisposable {
         Assert.Equal(2, exit);
         Assert.Contains("--all-date", err);
     }
+
+    /// <summary>API の応答（diff_page1.xml・diff_page2.xml の 2 法人）と同じ日付の差分ファイルを作る。</summary>
+    private string WriteApiDiff(string name, params string[] corporateNumbers) {
+        var path = Path.Combine(this._dir, name);
+        File.WriteAllLines(path, corporateNumbers.Select((n, i) =>
+            $"{i + 1},{n},01,0,2026-12-01,,\"テスト\",,301,,,,,,,,,,,,,,,1,,,,,,0"));
+        return path;
+    }
+
+    private async Task<(int Exit, string Out, string Err)> RunApi(FakeHandler handler, string? appId = "TESTAPPID0001") {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await HoujinBangou.Cli.CliApp.RunAsync(
+            ["check", this._dir, "--all-date", "2026-11-30", "--until", "2026-12-01", "--today", "2026-12-15", "--api", "--interval", "0"],
+            stdout, stderr, _ => appId, o => new HoujinBangouClient(new HttpClient(handler), o));
+        return (exit, stdout.ToString(), stderr.ToString());
+    }
+
+    [Fact]
+    public async Task Cli_check_api_accepts_file_with_rows_corrected_later() {
+        var path = this.WriteApiDiff("diff_20261201.csv", "5111101000006", "4111101000007", "7000012050002");
+        var handler = new FakeHandler().RespondXml("diff_page1.xml").RespondXml("diff_page2.xml");
+
+        var (exit, output, err) = await this.RunApi(handler);
+
+        Assert.Equal("", err);
+        Assert.Equal(0, exit);
+        Assert.Contains(
+            $"API との突き合わせ:{Environment.NewLine}  OK  {path}（ファイル 3 行、API 2 行、ファイルだけにある 1 行はあとから訂正されたとみられます）", output);
+        Assert.Equal(["1", "2"], handler.Requests.Select(r => QueryString.Parse(r)["divide"]));
+        Assert.All(handler.Requests, r => Assert.Equal("2026-12-01", QueryString.Parse(r)["to"]));
+    }
+
+    [Fact]
+    public async Task Cli_check_api_reports_rows_missing_from_file_even_if_counts_match() {
+        var path = this.WriteApiDiff("diff_20261201.csv", "5111101000006", "7000012050002");
+        var handler = new FakeHandler().RespondXml("diff_page1.xml").RespondXml("diff_page2.xml");
+
+        var (exit, output, _) = await this.RunApi(handler);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"  NG  {path}（ファイル 2 行、API 2 行、", output);
+        Assert.Contains("      API にある 1 行がファイルにありません:", output);
+        Assert.Contains("        法人番号 4111101000007（処理区分 01、変更年月日 なし）", output);
+    }
+
+    [Fact]
+    public async Task Cli_check_api_fetches_each_date_once_for_several_files() {
+        this.WriteApiDiff("diff_20261201.csv", "5111101000006", "4111101000007");
+        Directory.CreateDirectory(Path.Combine(this._dir, "sub"));
+        this.WriteApiDiff(Path.Combine("sub", "diff_20261201.csv"), "5111101000006", "4111101000007");
+        var handler = new FakeHandler().RespondXml("diff_page1.xml").RespondXml("diff_page2.xml");
+
+        var (exit, output, _) = await this.RunApi(handler);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(2, output.Split("  OK  ").Length - 1);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Cli_check_api_does_not_judge_dates_not_yet_in_the_api() {
+        this.WriteApiDiff("diff_20261201.csv", "5111101000006");
+        var xml = TestData.Read("empty.xml");
+        xml = System.Text.RegularExpressions.Regex.Replace(xml, "<lastUpdateDate>.*?</lastUpdateDate>", "<lastUpdateDate>2026-11-30</lastUpdateDate>");
+        var handler = new FakeHandler().Respond(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes(xml));
+
+        var (exit, output, _) = await this.RunApi(handler);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("（API にはまだ 2026-11-30 の分までしかないため、比べられません）", output);
+    }
+
+    [Fact]
+    public async Task Cli_check_api_needs_app_id() {
+        this.WriteApiDiff("diff_20261201.csv", "5111101000006");
+        var handler = new FakeHandler();
+        var (exit, output, _) = await this.RunApi(handler, appId: null);
+
+        Assert.Equal(3, exit);
+        Assert.Equal("", output);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public void Comparison_ignores_latest_and_names_but_counts_duplicates() {
+        var row = new Corporation { CorporateNumber = "7000012050002", Process = "12", UpdateDate = D(2026, 12, 8), Latest = true, Name = "Ⅱ" };
+        var api = row with { SequenceNumber = 9, Latest = false, Name = "ＩＩ" };
+
+        Assert.True(DiffFileComparison.Compare([row], [api]).IsComplete);
+
+        var twice = DiffFileComparison.Compare([row], [api, api]);
+        Assert.Single(twice.MissingFromFile);
+        Assert.Empty(twice.OnlyInFile);
+    }
 }

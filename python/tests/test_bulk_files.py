@@ -1,4 +1,6 @@
 import os
+import re
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -7,13 +9,16 @@ import pytest
 from houjin_bangou import (
     BulkFileKind,
     BulkFileName,
+    Corporation,
     check_diff_coverage,
+    compare_diff_file,
     diff_provided_dates,
     get_holidays,
     is_holiday,
     verify_bulk_file,
 )
 
+from .helpers import DATA, FakeApi
 from .test_cli import invoke
 
 D = date
@@ -205,3 +210,91 @@ def test_cli_check_without_all_file_is_usage_error(data: Path, tmp_path: Path) -
     code, _, err = invoke(["check", str(tmp_path)], app_id=None)
     assert code == 2
     assert "--all-date" in err
+
+
+def write_api_diff(path: Path, *numbers: str) -> Path:
+    """API の応答（diff_page1.xml・diff_page2.xml の 2 法人）と同じ日付の差分ファイルを作る。"""
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        "".join(
+            f'{i},{n},01,0,2026-12-01,,"テスト",,301,,,,,,,,,,,,,,,1,,,,,,0\n' for i, n in enumerate(numbers, start=1)
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def check_api(tmp_path: Path, api: FakeApi, app_id: str | None = "TESTAPPID0001") -> tuple[int, str, str]:
+    argv = ["check", str(tmp_path), "--all-date", "2026-11-30", "--until", "2026-12-01", "--today", "2026-12-15"]
+    return invoke([*argv, "--api", "--interval", "0"], api, app_id=app_id)
+
+
+def test_cli_check_api_accepts_file_with_rows_corrected_later(tmp_path: Path) -> None:
+    path = write_api_diff(tmp_path / "diff_20261201.csv", "5111101000006", "4111101000007", "7000012050002")
+    api = FakeApi().respond_xml("diff_page1.xml").respond_xml("diff_page2.xml")
+
+    code, out, err = check_api(tmp_path, api)
+
+    assert err == ""
+    assert code == 0
+    assert (
+        f"API との突き合わせ:\n  OK  {path}"
+        "（ファイル 3 行、API 2 行、ファイルだけにある 1 行はあとから訂正されたとみられます）\n"
+    ) in out
+    assert [api.query(i)["divide"] for i in range(2)] == ["1", "2"]
+    assert all(api.query(i)["to"] == "2026-12-01" for i in range(2))
+
+
+def test_cli_check_api_reports_rows_missing_from_file_even_if_counts_match(tmp_path: Path) -> None:
+    path = write_api_diff(tmp_path / "diff_20261201.csv", "5111101000006", "7000012050002")
+    api = FakeApi().respond_xml("diff_page1.xml").respond_xml("diff_page2.xml")
+
+    code, out, _ = check_api(tmp_path, api)
+
+    assert code == 1
+    assert f"  NG  {path}（ファイル 2 行、API 2 行、" in out
+    assert "      API にある 1 行がファイルにありません:\n" in out
+    assert "        法人番号 4111101000007（処理区分 01、変更年月日 なし）\n" in out
+
+
+def test_cli_check_api_fetches_each_date_once_for_several_files(tmp_path: Path) -> None:
+    write_api_diff(tmp_path / "diff_20261201.csv", "5111101000006", "4111101000007")
+    write_api_diff(tmp_path / "sub" / "diff_20261201.csv", "5111101000006", "4111101000007")
+    api = FakeApi().respond_xml("diff_page1.xml").respond_xml("diff_page2.xml")
+
+    code, out, _ = check_api(tmp_path, api)
+
+    assert code == 0
+    assert out.count("  OK  ") == 2
+    assert len(api.requests) == 2
+
+
+def test_cli_check_api_does_not_judge_dates_not_yet_in_the_api(tmp_path: Path) -> None:
+    write_api_diff(tmp_path / "diff_20261201.csv", "5111101000006")
+    xml = (DATA / "empty.xml").read_text(encoding="utf-8")
+    xml = re.sub("<lastUpdateDate>.*?<", "<lastUpdateDate>2026-11-30<", xml)
+
+    code, out, _ = check_api(tmp_path, FakeApi().respond(200, xml.encode()))
+
+    assert code == 1
+    assert "（API にはまだ 2026-11-30 の分までしかないため、比べられません）" in out
+
+
+def test_cli_check_api_needs_app_id(tmp_path: Path) -> None:
+    write_api_diff(tmp_path / "diff_20261201.csv", "5111101000006")
+    api = FakeApi()
+    code, out, _ = check_api(tmp_path, api, app_id=None)
+    assert code == 3
+    assert out == ""
+    assert api.requests == []
+
+
+def test_comparison_ignores_latest_and_names_but_counts_duplicates() -> None:
+    row = Corporation(corporate_number="7000012050002", process="12", update_date=D(2026, 12, 8), latest=True, name="Ⅱ")
+    api = replace(row, sequence_number=9, latest=False, name="ＩＩ")
+
+    assert compare_diff_file([row], [api]).is_complete
+
+    twice = compare_diff_file([row], [api, api])
+    assert len(twice.missing_from_file) == 1
+    assert twice.only_in_file == ()

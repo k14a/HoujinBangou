@@ -22,7 +22,7 @@ internal static class CliApp {
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--force", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--api", "--force", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -42,14 +42,14 @@ internal static class CliApp {
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                       [--list <一覧ファイル> [--column <列名>]]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
-          houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify]
-                                              (全件ファイル以降の差分ファイルがそろっているかを調べる。ID不要)
+          houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify] [--api]
+                                              (全件ファイル以降の差分ファイルがそろっているかを調べる。--api のときだけ ID が必要)
 
         共通オプション:
           -f, --format json|csv|tsv  出力形式（既定: json）
           -o, --output <path>     ファイルに出力（既定: 標準出力。UTF-8）
               --bom               UTF-8 の BOM を付ける（Excel で CSV を開く場合など）
-              --interval <ms>     --all で分割ファイルを取得する間隔（既定: 1000）
+              --interval <ms>     --all や check --api で続けて取得する間隔（既定: 1000）
           -h, --help              このヘルプを表示
               --version           バージョンを表示
 
@@ -79,6 +79,9 @@ internal static class CliApp {
               --today は今日の日付（既定: 日本時間の今日）。提供期間の判定と --until の既定値に使います。
               --verify を付けると中身も読み、一連番号の抜け、更新年月日がファイル名の日付と合うか、
               国税庁の PGP 署名（.asc）が正しいかを調べます。
+              --api を付けると、差分ファイルごとに同じ日の /diff を取得し、API の行がすべてファイルにあるかを調べます
+              （1 日分につき 2 回ほど API を呼びます）。あとから訂正された法人の行は API では新しい日付に移るので、
+              ファイルのほうが行が多くても問題ありません。
               差分がそろっていない、または中身に問題があると終了コード 1 になります。
 
         アプリケーションIDは環境変数 HOUJIN_BANGOU_APP_ID から読みます。
@@ -111,8 +114,21 @@ internal static class CliApp {
                 return ExitOk;
             }
 
+            HoujinBangouClient CreateClient(int interval) {
+                var appId = getEnvironmentVariable(HoujinBangouClientOptions.DefaultEnvironmentVariable);
+                if (string.IsNullOrWhiteSpace(appId)) {
+                    throw new MissingAppIdException();
+                }
+
+                var options = new HoujinBangouClientOptions {
+                    ApplicationId = appId.Trim(),
+                    DivisionRequestInterval = TimeSpan.FromMilliseconds(interval),
+                };
+                return clientFactory?.Invoke(options) ?? new HoujinBangouClient(options);
+            }
+
             if (command == "check") {
-                return await BulkFileCheck.RunAsync(parsed, stdout, stderr, cancellationToken);
+                return await BulkFileCheck.RunAsync(parsed, stdout, stderr, CreateClient, cancellationToken);
             }
 
             if (command == "template") {
@@ -148,18 +164,7 @@ internal static class CliApp {
 
                 items = response.Corporations.ToAsyncEnumerable();
             } else {
-                Func<HoujinBangouClient> createClient = () => {
-                    var appId = getEnvironmentVariable(HoujinBangouClientOptions.DefaultEnvironmentVariable);
-                    if (string.IsNullOrWhiteSpace(appId)) {
-                        throw new MissingAppIdException();
-                    }
-
-                    var options = new HoujinBangouClientOptions {
-                        ApplicationId = appId.Trim(),
-                        DivisionRequestInterval = TimeSpan.FromMilliseconds(intervalMs),
-                    };
-                    return clientFactory?.Invoke(options) ?? new HoujinBangouClient(options);
-                };
+                Func<HoujinBangouClient> createClient = () => CreateClient(intervalMs);
 
                 items = command switch {
                     "num" => BuildNum(parsed, list, found, createClient, warnings, intervalMs, out client, cancellationToken),
@@ -497,7 +502,7 @@ internal static class CliApp {
         _ => throw new UsageException($"--format は json, csv, tsv のいずれかを指定してください: {s}"),
     };
 
-    private static int ParseInt(string? s, string name, int defaultValue, int min) {
+    internal static int ParseInt(string? s, string name, int defaultValue, int min) {
         if (s is null) {
             return defaultValue;
         }

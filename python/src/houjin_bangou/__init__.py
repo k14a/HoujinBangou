@@ -20,6 +20,7 @@ from houjin_bangou.bulk_files import (
 from houjin_bangou.changes import CorporationChange, group_changes
 from houjin_bangou.client import AsyncHoujinBangouClient, HoujinBangouClient, app_id_from_env
 from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory, get_category
+from houjin_bangou.comparison import DiffFileComparisonResult, compare_diff_file
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import compute_check_digit, is_valid
 from houjin_bangou.errors import HoujinBangouApiError, HoujinBangouApiErrorDetail, HoujinBangouFormatError
@@ -49,6 +50,8 @@ __all__ = [
     "diff_provided_dates",
     "check_diff_coverage",
     "DiffCoverageResult",
+    "DiffFileComparisonResult",
+    "compare_diff_file",
     "BulkFileVerification",
     "BulkFileName",
     "BulkFileKind",
