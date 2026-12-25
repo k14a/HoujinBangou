@@ -78,6 +78,24 @@ def test_diff_validates_dates_and_kinds() -> None:
         client.get_diff(DiffQuery(from_date=date(2026, 12, 1), to_date=date(2026, 12, 1), divide=0))
 
 
+@pytest.mark.parametrize(
+    ("start", "last_allowed", "first_rejected"),
+    [
+        (date(2026, 10, 1), date(2026, 11, 19), date(2026, 11, 20)),
+        (date(2026, 2, 1), date(2026, 3, 22), date(2026, 3, 23)),
+    ],
+)
+def test_diff_accepts_50_days_including_both_ends(start: date, last_allowed: date, first_rejected: date) -> None:
+    api = FakeApi().respond_xml("empty.xml")
+    client = api.client()
+
+    client.get_diff(DiffQuery(start, last_allowed))
+    with pytest.raises(ValueError, match=f"指定は 51 日間。.*終了日は {last_allowed} まで"):
+        client.get_diff(DiffQuery(start, first_rejected))
+
+    assert len(api.requests) == 1
+
+
 def test_name_encodes_japanese_and_omits_unset_options() -> None:
     api = FakeApi().respond_xml("empty.xml")
     api.client().search_by_name(NameQuery(name="国税 商事&Co"))

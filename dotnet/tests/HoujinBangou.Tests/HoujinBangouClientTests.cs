@@ -57,6 +57,22 @@ public class HoujinBangouClientTests {
         Assert.Equal("12", q["type"]);
     }
 
+    [Theory]
+    [InlineData("2026-10-01", "2026-11-19", "2026-11-20")]
+    [InlineData("2026-02-01", "2026-03-22", "2026-03-23")]
+    public async Task Diff_accepts_50_days_including_both_ends(string from, string lastAllowed, string firstRejected) {
+        var handler = new FakeHandler().RespondXml("empty.xml");
+        using var client = handler.CreateClient();
+        var query = new DiffQuery { From = DateOnly.Parse(from), To = DateOnly.Parse(lastAllowed) };
+
+        await client.GetDiffAsync(query);
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => client.GetDiffAsync(query with { To = DateOnly.Parse(firstRejected) }));
+
+        Assert.Contains("指定は 51 日間", ex.Message);
+        Assert.Contains($"終了日は {lastAllowed} まで", ex.Message);
+        Assert.Single(handler.Requests);
+    }
+
     [Fact]
     public async Task Name_encodes_japanese_and_omits_unset_options() {
         var handler = new FakeHandler().RespondXml("empty.xml");

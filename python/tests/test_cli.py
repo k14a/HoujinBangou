@@ -152,17 +152,28 @@ def test_usage_errors_return_exit_code_2(args: list[str]) -> None:
     assert "エラー" in err
 
 
+@pytest.mark.parametrize("paging", [[], ["--all"]])
+def test_diff_over_50_days_is_usage_error_without_request(paging: list[str]) -> None:
+    api = FakeApi()
+    code, out, err = invoke(["diff", "--from", "2026-10-01", "--to", "2026-12-01", *paging], api)
+
+    assert code == EXIT_USAGE
+    assert out == ""
+    assert "50 日以内" in err
+    assert api.requests == []
+
+
 @pytest.mark.parametrize("fmt", ["json", "csv"])
 @pytest.mark.parametrize("paging", [[], ["--all"]])
 def test_api_error_writes_nothing_and_keeps_existing_file(fmt: str, paging: list[str], tmp_path: Path) -> None:
-    body = "031,取得期間は指定可能な最大日数の範囲で指定してください。\n".encode()
-    args = ["diff", "--from", "2026-10-01", "--to", "2026-12-01", "-f", fmt, *paging]
+    body = "013,取得期間開始日は2015-12-01以降を指定してください。\n".encode()
+    args = ["diff", "--from", "2015-11-30", "--to", "2015-12-01", "-f", fmt, *paging]
     api = FakeApi().respond(400, body).respond(400, body)
 
     code, out, err = invoke(args, api)
     assert code == EXIT_ERROR
     assert out == ""
-    assert "コード 031" in err
+    assert "コード 013" in err
 
     path = tmp_path / "out"
     path.write_text("前回の結果", encoding="utf-8")

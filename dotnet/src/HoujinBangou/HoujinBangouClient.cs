@@ -88,6 +88,15 @@ public sealed class HoujinBangouClient : IDisposable {
             throw new ArgumentException("取得期間開始日は終了日以前を指定してください。", nameof(query));
         }
 
+        var days = query.To.DayNumber - query.From.DayNumber + 1;
+        if (days > DiffQuery.MaxPeriodDays) {
+            var last = query.From.AddDays(DiffQuery.MaxPeriodDays - 1);
+            throw new ArgumentException(
+                $"取得期間は開始日と終了日を含めて {DiffQuery.MaxPeriodDays} 日以内で指定してください（指定は {days} 日間。"
+                + $"開始日が {FormatDate(query.From)} なら終了日は {FormatDate(last)} まで）。長い期間は分けて取得してください。",
+                nameof(query));
+        }
+
         ValidateDivide(query.Divide, nameof(query));
 
         var q = new QueryBuilder()

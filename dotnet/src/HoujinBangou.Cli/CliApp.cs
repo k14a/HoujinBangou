@@ -61,6 +61,7 @@ internal static class CliApp {
               雛形は houjin template で作れます（既存のファイルは --force がなければ上書きしません）。
               正しくない値、重複、見つからない法人番号は標準エラーに出力します。
         diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
+        diff: 期間は --from と --to の日を含めて 50 日以内で指定します。
         --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
         file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
               --address は都道府県コード（2 桁）か、都道府県＋市区町村コード（5 桁）。
@@ -193,7 +194,9 @@ internal static class CliApp {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitError;
         } catch (ArgumentException ex) {
-            await stderr.WriteLineAsync($"エラー: {ex.Message}");
+            // .NET が末尾に付ける引数名（ライブラリの内部の名前）は、CLI の利用者には見せない
+            var message = ex.Message.Replace($" (Parameter '{ex.ParamName}')", "");
+            await stderr.WriteLineAsync($"エラー: {message}");
             return ExitUsage;
         } catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Xml.XmlException) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");

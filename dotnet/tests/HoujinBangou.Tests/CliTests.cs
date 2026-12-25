@@ -133,11 +133,25 @@ public class CliTests {
     }
 
     [Theory]
+    [InlineData]
+    [InlineData("--all")]
+    public async Task Diff_over_50_days_is_usage_error_without_request(params string[] paging) {
+        var handler = new FakeHandler();
+        var (exit, output, err) = await Run(["diff", "--from", "2026-10-01", "--to", "2026-12-01", .. paging], handler);
+
+        Assert.Equal(CliApp.ExitUsage, exit);
+        Assert.Equal("", output);
+        Assert.Contains("50 日以内", err);
+        Assert.DoesNotContain("Parameter", err);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
     [InlineData("json")]
     [InlineData("csv")]
     public async Task Api_error_writes_nothing_and_keeps_existing_file(string format) {
-        var body = Encoding.UTF8.GetBytes("031,取得期間は指定可能な最大日数の範囲で指定してください。\n");
-        string[] args = ["diff", "--from", "2026-10-01", "--to", "2026-12-01", "-f", format];
+        var body = Encoding.UTF8.GetBytes("013,取得期間開始日は2015-12-01以降を指定してください。\n");
+        string[] args = ["diff", "--from", "2015-11-30", "--to", "2015-12-01", "-f", format];
         var path = Path.GetTempFileName();
         try {
             await File.WriteAllTextAsync(path, "前回の結果");
@@ -146,7 +160,7 @@ public class CliTests {
             var (exit, output, err) = await Run(args, handler);
             Assert.Equal(CliApp.ExitError, exit);
             Assert.Equal("", output);
-            Assert.Contains("コード 031", err);
+            Assert.Contains("コード 013", err);
 
             (exit, _, _) = await Run([.. args, "-o", path], handler);
             Assert.Equal(CliApp.ExitError, exit);
