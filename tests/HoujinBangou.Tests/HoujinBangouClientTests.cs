@@ -132,6 +132,54 @@ public class HoujinBangouClientTests {
     }
 
     [Fact]
+    public async Task Error_400_with_multiple_lines_keeps_all_errors() {
+        var handler = new FakeHandler().Respond(HttpStatusCode.BadRequest, File.ReadAllBytes(TestData.Path("api/error_400_multiple.csv")));
+        using var client = handler.CreateClient();
+
+        var ex = await Assert.ThrowsAsync<HoujinBangouApiException>(() => client.GetByNumberAsync("7000012050002"));
+
+        Assert.Equal(["013", "051", "063"], ex.Errors.Select(e => e.Code));
+        Assert.Equal("所在地は2桁又は5桁で指定してください。", ex.Errors[1].Message);
+        Assert.Equal("013", ex.ErrorCode);
+        Assert.Equal("取得期間開始日は2015-12-01以降を指定してください。", ex.ApiMessage);
+        Assert.Equal(
+            "法人番号Web-APIがエラーを返しました (HTTP 400, 3 件): 013 取得期間開始日は2015-12-01以降を指定してください。 / "
+            + "051 所在地は2桁又は5桁で指定してください。 / 063 法人種別の項目値が正しくありません。",
+            ex.Message);
+    }
+
+    [Fact]
+    public async Task Html_error_body_has_no_error_code() {
+        var handler = new FakeHandler().Respond(HttpStatusCode.NotFound, Encoding.UTF8.GetBytes("<html>\r\n<title>404 Not Found</title></html>"));
+        using var client = handler.CreateClient();
+
+        var ex = await Assert.ThrowsAsync<HoujinBangouApiException>(() => client.GetByNumberAsync("7000012050002"));
+
+        Assert.Null(ex.ErrorCode);
+        Assert.Empty(ex.Errors);
+        Assert.Contains("アプリケーションID", ex.Message);
+    }
+
+    [Fact]
+    public async Task Real_api_responses_are_parsed() {
+        var handler = new FakeHandler().RespondXml("api/num.xml").RespondXml("api/num_not_found.xml").RespondXml("api/diff_page1_excerpt.xml");
+        using var client = handler.CreateClient();
+
+        var num = await client.GetByNumberAsync("7000012050002");
+        Assert.Equal("国税庁", Assert.Single(num.Corporations).Name);
+
+        var notFound = await client.GetByNumberAsync("1234567890123");
+        Assert.Equal(0, notFound.Count);
+        Assert.Empty(notFound.Corporations);
+
+        var diff = await client.GetDiffAsync(new DiffQuery { From = new(2026, 12, 8), To = new(2026, 12, 8) });
+        Assert.Equal((2186, 1, 2), (diff.Count, diff.DivideNumber, diff.DivideSize));
+        Assert.True(diff.HasNextDivision);
+        Assert.Equal(3, diff.Corporations.Count);
+        Assert.Contains(diff.Corporations, c => !c.Latest);
+    }
+
+    [Fact]
     public async Task Error_body_in_shift_jis_is_decoded() {
         var sjis = CodePagesEncodingProvider.Instance.GetEncoding(932)!;
         var handler = new FakeHandler().Respond(HttpStatusCode.BadRequest, sjis.GetBytes("100,商号又は名称が指定されていません。"));
