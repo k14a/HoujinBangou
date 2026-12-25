@@ -9,7 +9,7 @@ description = "国税庁 法人番号システム Web-API (Ver.4) と一括ダ�
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "k14a" }]
 keywords = ["houjin-bangou", "corporate-number", "法人番号", "nta", "japan"]
 classifiers = [
@@ -37,13 +37,13 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 files = ["src"]

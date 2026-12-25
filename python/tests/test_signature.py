@@ -1,6 +1,6 @@
 import io
 import zipfile
-from datetime import timezone
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -33,7 +33,7 @@ def test_signed_zip_from_nta_is_valid(signed_zip: Path) -> None:
     assert check.name == "diff_20261208.csv"
     assert check.status is SignatureStatus.VALID
     assert check.signed_at is not None
-    assert check.signed_at.astimezone(timezone.utc).date().isoformat() == "2026-12-08"
+    assert check.signed_at.astimezone(UTC).date().isoformat() == "2026-12-08"
 
 
 def test_extracted_csv_with_asc_is_valid_and_without_asc_is_missing(signed_zip: Path, tmp_path: Path) -> None:
