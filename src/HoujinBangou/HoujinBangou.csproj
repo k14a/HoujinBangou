@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="houjin" />
     <InternalsVisibleTo Include="HoujinBangou.Tests" />
   </ItemGroup>
 </Project>

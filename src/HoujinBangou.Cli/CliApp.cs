@@ -14,16 +14,25 @@ internal static class CliApp {
     /// <summary>分割ファイルを続けて取得するときの既定の間隔（ミリ秒）。アクセス制限を避けるため控えめにする。</summary>
     public const int DefaultIntervalMs = 1000;
 
+    /// <summary>
+    /// num で一度に取得できる法人番号の上限。Web-API は 1 回 10 件までなので 100 回分にあたり、既定の間隔で約 2 分かかる。
+    /// 規約は短時間の大量アクセスを禁じており、これより多いなら全件ファイルを読むほうが速い。
+    /// </summary>
+    public const int MaxNumbers = 1000;
+
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--force", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
-        houjin - 国税庁 法人番号システム Web-API (Ver.4) の結果を JSON / CSV で出力します。
+        houjin - 国税庁 法人番号システム Web-API (Ver.4) の結果を JSON / CSV / TSV で出力します。
 
         使い方:
           houjin num <法人番号>... [--history]
+          houjin num --list <一覧ファイル> [--column <列名>] [--history]
+          houjin template <雛形.csv|.tsv|.json> [--force]
+                                              (--list に渡す一覧ファイルの雛形を作る。ID不要)
           houjin diff --from <YYYY-MM-DD> --to <YYYY-MM-DD> [--address <コード>] [--kind <01..04,...>] [--all | --divide <n>]
           houjin name <商号又は名称> [--mode prefix|partial] [--target fuzzy|exact|english]
                       [--address <コード>] [--kind <01..04,...>] [--history] [--exclude-closed]
@@ -31,19 +40,26 @@ internal static class CliApp {
           houjin convert <応答XMLファイル>     (API を呼ばずに XML を変換)
           houjin file <一括ファイル>... [--address <コード>] [--kind <01..04,...>] [--name <文字列>]
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
+                      [--list <一覧ファイル> [--column <列名>]]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
           houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify]
                                               (全件ファイル以降の差分ファイルがそろっているかを調べる。ID不要)
 
         共通オプション:
-          -f, --format json|csv   出力形式（既定: json）
+          -f, --format json|csv|tsv  出力形式（既定: json）
           -o, --output <path>     ファイルに出力（既定: 標準出力。UTF-8）
               --bom               UTF-8 の BOM を付ける（Excel で CSV を開く場合など）
               --interval <ms>     --all で分割ファイルを取得する間隔（既定: 1000）
           -h, --help              このヘルプを表示
               --version           バージョンを表示
 
-        num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。
+        num:  法人番号は 11 件以上でも 10 件ずつに分けて取得します。一度に取得できるのは 1,000 件までです。
+              それより多いときは、国税庁の全件データ（zip）をダウンロードして file --list を使ってください。
+        --list: 法人番号の一覧ファイル（.csv / .tsv / .json）を読み、まとめて取得します（num と file で使えます）。
+              --column は法人番号の列名（JSON ではキー）。省略すると corporateNumber か 法人番号 の列を使います。
+              法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON は、列名なしで読めます。
+              雛形は houjin template で作れます（既存のファイルは --force がなければ上書きしません）。
+              正しくない値、重複、見つからない法人番号は標準エラーに出力します。
         diff/name: 結果は 2,000 件ごとに分割されます。--all で全件を順に取得します。
         --kind: 01 国の機関, 02 地方公共団体, 03 設立登記法人, 04 外国会社等・その他（最大 4 件）
         file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
@@ -96,6 +112,10 @@ internal static class CliApp {
                 return await BulkFileCheck.RunAsync(parsed, stdout, stderr, cancellationToken);
             }
 
+            if (command == "template") {
+                return await ListTemplate.RunAsync(parsed, stdout, cancellationToken);
+            }
+
             var format = ParseFormat(parsed.Get("-f", "--format"));
             var outputPath = parsed.Get("-o", "--output");
             var bom = parsed.Has("--bom");
@@ -105,8 +125,15 @@ internal static class CliApp {
             HoujinBangouClient? client = null;
             var warnings = new List<string>();
 
+            // --list は num と file だけで使える（ほかのコマンドでは不明なオプションになる）
+            NumberList? list = null;
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            if (command is "num" or "file") {
+                list = await ReadListAsync(parsed, outputPath, stderr, cancellationToken);
+            }
+
             if (command == "file") {
-                items = BuildFile(parsed, stderr, cancellationToken);
+                items = BuildFile(parsed, list, found, stderr, cancellationToken);
             } else if (command == "convert") {
                 var file = SinglePositional(parsed, "XML ファイル");
                 parsed.EnsureAllConsumed();
@@ -132,7 +159,7 @@ internal static class CliApp {
                 };
 
                 items = command switch {
-                    "num" => BuildNum(parsed, createClient, warnings, intervalMs, out client, cancellationToken),
+                    "num" => BuildNum(parsed, list, found, createClient, warnings, intervalMs, out client, cancellationToken),
                     "diff" => BuildDiff(parsed, createClient, warnings, out client, cancellationToken),
                     "name" => BuildName(parsed, createClient, warnings, out client, cancellationToken),
                     _ => throw new UsageException($"不明なコマンドです: {command}"),
@@ -150,6 +177,10 @@ internal static class CliApp {
                 await stderr.WriteLineAsync($"注意: {w}");
             }
 
+            if (list is not null) {
+                await list.WriteNotFoundAsync(found, stderr);
+            }
+
             return ExitOk;
         } catch (UsageException ex) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
@@ -164,7 +195,7 @@ internal static class CliApp {
         } catch (ArgumentException ex) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitUsage;
-        } catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or FormatException or System.Xml.XmlException) {
+        } catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or FormatException or System.Xml.XmlException) {
             await stderr.WriteLineAsync($"エラー: {ex.Message}");
             return ExitError;
         } catch (OperationCanceledException) {
@@ -173,7 +204,24 @@ internal static class CliApp {
         }
     }
 
-    private static IAsyncEnumerable<Corporation> BuildFile(ParsedArgs parsed, TextWriter stderr, CancellationToken ct) {
+    private static async Task<NumberList?> ReadListAsync(ParsedArgs parsed, string? outputPath, TextWriter stderr, CancellationToken ct) {
+        var path = parsed.Get("--list");
+        var column = parsed.Get("--column");
+        if (path is null) {
+            return column is null ? null : throw new UsageException("--column は --list と一緒に指定してください。");
+        }
+
+        if (outputPath is not null && Path.GetFullPath(outputPath) == Path.GetFullPath(path)) {
+            throw new UsageException("--output に --list と同じファイルは指定できません。");
+        }
+
+        var list = await NumberList.ReadAsync(path, column, ct);
+        await list.WriteNotesAsync(stderr);
+        return list.Numbers.Count > 0 ? list : throw new UsageException($"取得できる法人番号がありません: {path}");
+    }
+
+    private static IAsyncEnumerable<Corporation> BuildFile(
+        ParsedArgs parsed, NumberList? list, HashSet<string> found, TextWriter stderr, CancellationToken ct) {
         var paths = parsed.Positionals.ToList();
         if (paths.Count == 0) {
             throw new UsageException("一括ファイル（.zip / .csv / .xml）を指定してください。");
@@ -216,8 +264,25 @@ internal static class CliApp {
             },
         };
 
+        var wanted = list?.Numbers.ToHashSet(StringComparer.Ordinal);
+
+        // ほかの条件で除かれる法人も、ファイルにあれば「見つからない」とはしない
+        bool InList(Corporation c) {
+            if (wanted is null) {
+                return true;
+            }
+
+            if (!wanted.Contains(c.CorporateNumber)) {
+                return false;
+            }
+
+            found.Add(c.CorporateNumber);
+            return true;
+        }
+
         bool Match(Corporation c) =>
-            (address is null || (address.Length == 2
+            InList(c)
+            && (address is null || (address.Length == 2
                 ? c.PrefectureCode == address
                 : c.PrefectureCode + c.CityCode == address))
             && (kinds is null || (CodeTables.GetCategory(c.Kind) is { } cat && kinds.Contains(cat)))
@@ -242,11 +307,20 @@ internal static class CliApp {
     }
 
     private static IAsyncEnumerable<Corporation> BuildNum(
-        ParsedArgs parsed, Func<HoujinBangouClient> createClient, List<string> warnings, int intervalMs,
+        ParsedArgs parsed, NumberList? list, HashSet<string> found,
+        Func<HoujinBangouClient> createClient, List<string> warnings, int intervalMs,
         out HoujinBangouClient? client, CancellationToken ct) {
         var numbers = parsed.Positionals
             .SelectMany(p => p.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToList();
+        if (list is not null) {
+            if (numbers.Count > 0) {
+                throw new UsageException("法人番号と --list は同時に指定できません。");
+            }
+
+            numbers = [.. list.Numbers];
+        }
+
         if (numbers.Count == 0) {
             throw new UsageException("法人番号を指定してください。");
         }
@@ -262,10 +336,45 @@ internal static class CliApp {
         }
         var history = parsed.Has("--history");
         parsed.EnsureAllConsumed();
+        if (numbers.Count > MaxNumbers) {
+            throw new UsageException(TooManyNumbers(numbers.Count, history));
+        }
 
         var c = createClient();
         client = c;
-        return FetchNumbers(c, numbers, history, intervalMs, ct);
+        var items = FetchNumbers(c, numbers, history, intervalMs, ct);
+        return list is null ? items : CollectInListOrder(items, numbers, found, ct);
+    }
+
+    private static string TooManyNumbers(int count, bool history) {
+        var message = string.Create(CultureInfo.InvariantCulture, $"""
+            法人番号が {count:N0} 件あります。Web-API で一度に取得できるのは {MaxNumbers:N0} 件までです（短時間の大量アクセスは利用規約で禁止されています）。
+            件数が多いときは、国税庁 法人番号公表サイトの全件データ（zip、Unicode 版）をダウンロードして使ってください。アプリケーションIDは不要です。
+              ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+              houjin file <ダウンロードしたzip> --list <一覧ファイル>
+            """);
+        return history
+            ? message + "\n全件データに変更履歴は入っていません。--history が必要なときは、一覧ファイルを分けて実行してください。"
+            : message;
+    }
+
+    /// <summary>
+    /// すべて取得してから、一覧ファイルの順に返す。途中でエラーになったときに、書きかけのファイルを残さないためでもある
+    /// （件数は <see cref="MaxNumbers"/> で抑えられている）。
+    /// </summary>
+    private static async IAsyncEnumerable<Corporation> CollectInListOrder(
+        IAsyncEnumerable<Corporation> items, List<string> numbers, HashSet<string> found,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+        var rows = new List<Corporation>();
+        await foreach (var c in items.WithCancellation(ct)) {
+            found.Add(c.CorporateNumber);
+            rows.Add(c);
+        }
+
+        var byNumber = rows.ToLookup(c => c.CorporateNumber, StringComparer.Ordinal);
+        foreach (var c in numbers.SelectMany(n => byNumber[n])) {
+            yield return c;
+        }
     }
 
     private static async IAsyncEnumerable<Corporation> FetchNumbers(
@@ -379,7 +488,8 @@ internal static class CliApp {
     private static OutputFormat ParseFormat(string? s) => s?.ToLowerInvariant() switch {
         null or "json" => OutputFormat.Json,
         "csv" => OutputFormat.Csv,
-        _ => throw new UsageException($"--format は json か csv を指定してください: {s}"),
+        "tsv" => OutputFormat.Tsv,
+        _ => throw new UsageException($"--format は json, csv, tsv のいずれかを指定してください: {s}"),
     };
 
     private static int ParseInt(string? s, string name, int defaultValue, int min) {

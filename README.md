@@ -9,7 +9,8 @@
 - 応答は XML (type=12、Unicode) で受け取り、型付きの `Corporation` に変換
 - 2,000 件ごとの分割応答を `IAsyncEnumerable<Corporation>` で自動的にたどって全件取得
 - API のエラー（HTTP ステータス・エラーコード・メッセージ）を `HoujinBangouApiException` で返す
-- CLI `houjin` で JSON / CSV に出力
+- CLI `houjin` で JSON / CSV / TSV に出力
+- 法人番号の一覧ファイル（CSV / TSV / JSON）から、Web-API でも一括ファイルでもまとめて取得
 
 対象: .NET 8 以降（net8.0 / net10.0 向けにビルド）
 
@@ -73,6 +74,7 @@ dotnet tool install --global HoujinBangou.Cli   # NuGet 公開後。いまはロ
 ```sh
 houjin num 7000012050002 5111101000006            # JSON で出力
 houjin num 7000012050002 --history -f csv -o out.csv --bom
+houjin num --list customers.csv --column 法人番号 -f csv -o result.csv   # 一覧ファイルからまとめて取得
 houjin diff --from 2026-12-01 --to 2026-12-14 --address 13 --all -f csv
 houjin name "サンプル" --mode partial --exclude-closed
 houjin convert response.xml -f csv                # 保存済みの応答XMLを変換（ID不要）
@@ -82,16 +84,47 @@ houjin --help
 
 | オプション | 内容 |
 | --- | --- |
-| `-f, --format json\|csv` | 出力形式（既定 json）。CSV の列名は API の XML 要素名と同じ |
+| `-f, --format json\|csv\|tsv` | 出力形式（既定 json）。CSV / TSV の列名は API の XML 要素名と同じ |
 | `-o, --output <path>` | ファイルに出力（UTF-8） |
 | `--bom` | UTF-8 BOM を付ける（Excel 向け） |
+| `--list <path>` | 法人番号の一覧ファイル（`num` と `file` で使える） |
+| `--column <name>` | 一覧ファイルの法人番号の列名 |
 | `--all` | `/diff` `/name` の分割応答をすべて取得 |
 | `--divide <n>` | 分割番号を指定して 1 ファイル分だけ取得 |
 | `--interval <ms>` | 連続して取得するときの間隔（既定 1000） |
 
-`num` は 11 件以上の法人番号を渡すと 10 件ずつに分けて取得します。
+`num` は 11 件以上の法人番号を渡すと 10 件ずつに分けて取得します。一度に取得できるのは 1,000 件までです。
 
 終了コード: 0 成功 / 1 API・通信エラー / 2 引数の誤り / 3 アプリケーションID未設定
+
+### 一覧ファイルからまとめて取得する
+
+取引先リストなどの法人番号を、`--list` でまとめて取得できます。
+
+```sh
+houjin num --list customers.csv --column 法人番号 -f csv -o result.csv           # Web-API（1,000 件まで）
+houjin file 00_zenkoku_all_20261130.zip --list customers.csv -f csv -o result.csv  # 全件データ（件数の上限なし、ID不要）
+```
+
+一覧ファイルの雛形は `houjin template` で作れます。
+
+```sh
+houjin template customers.csv   # 見出しと記入例の入った雛形を作る（.csv / .tsv / .json、ID不要）
+```
+
+- 雛形の列は `法人番号` と `取引先名`（控え。取得には使いません）です。列は自由に増やせます。既存のファイルは `--force` がなければ上書きしません。
+- Excel で編集するときは、法人番号の列の表示形式を「文字列」にしてから入力してください。そのままだと `7.00001E+12` のように保存され、番号が失われます
+  （読み込むときに「正しくない値」として知らせます）。
+- 一覧ファイルの形式は拡張子（`.csv` / `.tsv` / `.json`）で決めます。文字コードは UTF-8・Shift_JIS・UTF-16（BOM 付き）を自動判定します。
+- `--column` は法人番号の列名（JSON ではキー）です。省略すると `corporateNumber` か `法人番号` の列を使います。
+  法人番号だけが 1 列に並ぶ CSV / TSV と、法人番号の配列の JSON（`["7000012050002", …]`）は、列名なしで読めます。
+- 正しくない値（桁数・チェックデジット）と見つからなかった法人番号は行番号と一緒に、空欄と重複は件数だけを標準エラーに出力します（終了コードは 0）。
+- `num --list` は重複を除いて 1,000 件を超えると、API を呼ばずに全件データ（zip）の利用を案内して終わります（終了コード 2）。
+  1,000 件は API の 100 回分で、既定の間隔では約 2 分です。短時間の大量アクセスは利用規約（第9条）で禁止されていて、
+  アクセス数が多いと制限される（HTTP 403）ため、独自に決めた値です。
+- 全国版の全件データ（Unicode 版、586 万件）から 5,000 件を抜き出すのに約 12 秒でした（クラウド環境、Release ビルド）。
+- 出力の順は、`num --list` では一覧ファイルの順、`file --list` では一括ファイルの順です。
+- 全件データは前月末時点の内容で、変更履歴は入っていません。`file` に全件と差分を並べて指定すると、同じ法人が複数行出ることがあります。
 
 ## 一括ファイル（全件・差分データ）を読む
 
