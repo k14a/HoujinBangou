@@ -148,8 +148,7 @@ def run_download(
                 path = request(lambda link=link: downloader.download(link, folder, overwrite=force))  # type: ignore[misc]
             except (BulkFileDownloadError, KeyboardInterrupt):
                 stderr.write(
-                    f"注意: {len(downloads)} 個のうち {done} 個を保存しました。"
-                    f"もう一度実行すると、{retry_note}。\n"
+                    f"注意: {len(downloads)} 個のうち {done} 個を保存しました。もう一度実行すると、{retry_note}。\n"
                 )
                 raise
             done += 1
