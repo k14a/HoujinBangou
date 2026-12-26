@@ -106,28 +106,33 @@ public static class BulkFileSignature {
     /// 展開済みの CSV・XML なら、同じフォルダの「ファイル名 + .asc」で確かめる。
     /// </summary>
     public static async Task<IReadOnlyList<SignatureCheck>> VerifyFileAsync(string path, CancellationToken cancellationToken = default) {
-        var results = new List<SignatureCheck>();
         if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase)) {
-            using var zip = ZipFile.OpenRead(path);
-            var entries = zip.Entries.ToDictionary(e => e.FullName, StringComparer.Ordinal);
-            foreach (var entry in entries.Values.Where(e => CorporationFile.IsDataEntry(e.FullName)).OrderBy(e => e.FullName, StringComparer.Ordinal)) {
-                if (!entries.TryGetValue(entry.FullName + ".asc", out var ascEntry)) {
-                    results.Add(new SignatureCheck(entry.FullName, SignatureStatus.Missing));
-                    continue;
-                }
-                await using var data = entry.Open();
-                await using var asc = ascEntry.Open();
-                results.Add(await VerifyAsync(entry.FullName, data, asc, cancellationToken).ConfigureAwait(false));
-            }
-        } else {
-            var name = Path.GetFileName(path);
-            if (!File.Exists(path + ".asc")) {
-                return [new SignatureCheck(name, SignatureStatus.Missing)];
-            }
+            return await VerifyZipAsync(path, cancellationToken).ConfigureAwait(false);
+        }
 
-            await using var data = File.OpenRead(path);
-            await using var asc = File.OpenRead(path + ".asc");
-            results.Add(await VerifyAsync(name, data, asc, cancellationToken).ConfigureAwait(false));
+        var name = Path.GetFileName(path);
+        if (!File.Exists(path + ".asc")) {
+            return [new SignatureCheck(name, SignatureStatus.Missing)];
+        }
+
+        await using var data = File.OpenRead(path);
+        await using var asc = File.OpenRead(path + ".asc");
+        return [await VerifyAsync(name, data, asc, cancellationToken).ConfigureAwait(false)];
+    }
+
+    /// <summary>zip の中の CSV・XML ごとに署名を確かめる。拡張子は見ない。</summary>
+    internal static async Task<IReadOnlyList<SignatureCheck>> VerifyZipAsync(string path, CancellationToken cancellationToken) {
+        var results = new List<SignatureCheck>();
+        using var zip = ZipFile.OpenRead(path);
+        var entries = zip.Entries.ToDictionary(e => e.FullName, StringComparer.Ordinal);
+        foreach (var entry in entries.Values.Where(e => CorporationFile.IsDataEntry(e.FullName)).OrderBy(e => e.FullName, StringComparer.Ordinal)) {
+            if (!entries.TryGetValue(entry.FullName + ".asc", out var ascEntry)) {
+                results.Add(new SignatureCheck(entry.FullName, SignatureStatus.Missing));
+                continue;
+            }
+            await using var data = entry.Open();
+            await using var asc = ascEntry.Open();
+            results.Add(await VerifyAsync(entry.FullName, data, asc, cancellationToken).ConfigureAwait(false));
         }
         return results;
     }

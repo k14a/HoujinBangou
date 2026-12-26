@@ -15,7 +15,7 @@ Client libraries (.NET / Python) and CLI for the Japan National Tax Agency Corpo
 - 2,000 件ごとの分割応答を自動でたどって全件取得
 - CLI `houjin` で JSON / CSV / TSV に出力
 - 法人番号の一覧ファイル（CSV / TSV / JSON）から、Web-API でも一括ファイルでもまとめて取得
-- 一括ファイル（全件・差分データ）の読み込みと、差分の抜け・PGP 署名の確認
+- 一括ファイル（全件・差分データ）のダウンロードと読み込み、差分の抜け・PGP 署名の確認
 
 CLI の使い方と、両版に共通の説明はこのページにまとめています。
 
@@ -42,6 +42,7 @@ houjin num --list customers.csv --column 法人番号 -f csv -o result.csv   # �
 houjin diff --from 2026-12-01 --to 2026-12-14 --address 13 --all -f csv
 houjin name "サンプル" --mode partial --exclude-closed
 houjin convert response.xml -f csv                # 保存済みの応答XMLを変換（ID不要）
+houjin download ~/houjin-data                    # 一括ファイルをダウンロードする（ID不要）
 houjin file 13_tokyo_all_20261130.zip -f csv     # 一括ファイルを読む（ID不要）
 houjin --help
 ```
@@ -116,9 +117,31 @@ houjin file diff_20261208.zip --latest-only -f csv -o diff.csv
   ライブラリの `CorporationChanges.GroupAsync`（Python 版は `group_changes`）を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
 - データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
 
+### ダウンロードする
+
+`houjin download` は、フォルダの中を見て、最新にするのに足りないファイルだけを法人番号公表サイトからダウンロードします。アプリケーションID は不要です。
+
+```sh
+houjin download ~/houjin-data                             # 全国の全件と、その後の差分。2 回目からは足りない差分だけ
+houjin download ~/houjin-data --dry-run                   # 何をダウンロードするかの表示だけ
+houjin download ~/houjin-data --area 11 --no-diff         # 埼玉県の最新の全件だけ
+houjin download diffs/ --all-date 2026-11-30              # 全件は DB に反映済みで、差分だけが必要な場合
+```
+
+- 手元の全件ファイルに差分を足していけるあいだは、新しい全件ファイル（全国版は約 260 MB）が出てもダウンロードし直しません。新しい全件に切り替えるときは `--no-diff` を使います。
+  続きの差分がもう提供されていないときは、自動で最新の全件からやり直します。
+- 国税庁の PGP 署名を確かめてから保存します。失敗したときは、もう一度実行すると残りをダウンロードします。手元のファイルは、`--force` を付けなければ上書きしません。削除はしません。
+- 1 日に何度実行しても、手元にあるファイルはダウンロードしません。`--force` を付けると、最新の全件とその後の差分をすべてダウンロードし直して上書きします。
+  署名を確かめてから置き換えるので、途中で失敗しても元のファイルは残ります。差分だけを取り直すときは `--all-date` と一緒に指定してください。
+- 見るのは指定したフォルダの直下だけです。
+- 形式は `--type csv`（Unicode 版、既定）・`csv-sjis`・`xml`。形式が違ってもファイル名は同じなので、形式ごとにフォルダを分けてください（混ざっているとエラーになります）。
+- 差分は提供日の 16 時頃に公開されます（遅れることもあります）。1 つずつ、既定で 1 秒空けてダウンロードします。
+- サイトに一括ファイル用の API はなく、ダウンロードページのフォームを使っています。ページの作りが変わると、エラーを表示して止まります。
+- ダウンロードしたデータを公開・加工して使うときは、[サイトの利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)にある出典の記載が必要です。
+
 ### 差分ファイルがそろっているか調べる
 
-全件ファイルは毎月末日時点のものが提供され、それ以降は差分ファイルが土日・祝日・12/29〜1/3 を除く毎日提供されます（過去 40 日分まで）。
+全件ファイルは毎月末（休日なら直前の平日）に作られ、それ以降は差分ファイルが土日・祝日・12/29〜1/3 を除く毎日提供されます（提供日で数えて過去 40 日分まで。暦では約 2 か月）。
 一括ファイルで最新にするには、最新の全件ファイルと、その翌日以降のすべての差分が必要です。`houjin check` で抜けを調べられます。
 
 ```sh

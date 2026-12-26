@@ -29,6 +29,8 @@ from houjin_bangou.client import MAX_NUMBERS_PER_REQUEST, HoujinBangouClient, Ho
 from houjin_bangou.codes import CorporationCategory, get_category
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import is_valid
+from houjin_bangou.download_command import DownloadUsageError, run_download
+from houjin_bangou.downloader import BulkFileDownloader, BulkFileDownloadError
 from houjin_bangou.errors import (
     BulkFileErrorReason,
     BulkFileFormatError,
@@ -71,9 +73,15 @@ diff: 期間は --from と --to の日を含めて 50 日以内で指定しま�
 file: zip のまま、または展開した CSV / XML を指定します。分割された XML（_01, _02 …）は並べて指定します。
       読む前に形式を確かめ、一括ファイルでなければ何が違うかを表示して止まります。
       CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
+download: フォルダの中を見て、最新にするのに足りないファイルだけをダウンロードします。繰り返し実行できます。
+      全件ファイルがなければ最新の全件と、その後の差分すべて。あれば足りない差分だけです。
+      続きの差分がもう提供されていないときは、最新の全件からやり直します。
+      形式が違っても名前が同じなので、--type ごとにフォルダを分けてください。
+      保存する前に国税庁の PGP 署名を確かめます。差分は提供日の 16 時頃に公開されます。
+      差分が足りず最新にできないときは終了コード 1 になります。
 check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
-       差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
-       ダウンロードできます。--verify では中身と国税庁の PGP 署名（.asc）も調べます。
+       差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分
+       （提供日で数えて）までダウンロードできます。--verify では中身と国税庁の PGP 署名（.asc）も調べます。
        --api を付けると、差分ファイルごとに同じ日の /diff を取得し、API の行がすべてファイルにあるかを調べます
        （1 日分につき 2 回ほど API を呼びます）。あとから訂正された法人の行は API では新しい日付に移るので、
        ファイルのほうが行が多くても問題ありません。
@@ -92,7 +100,7 @@ check: 全件ファイルのうち最新の日付を基準に、その翌日か�
 _NOT_BULK_FILE_HINT = """\
 国税庁 法人番号公表サイトからダウンロードした全件データか差分データ（zip、または展開した CSV / XML）を指定してください。
 Excel などで保存し直したファイルは読めません。
-  ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+  ダウンロード: houjin download <フォルダ>（または https://www.houjin-bangou.nta.go.jp/download/zenken/ ）
 法人番号の一覧ファイルは --list で指定します。
   houjin file <一括ファイル> --list <一覧ファイル>
 """
@@ -225,6 +233,41 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("convert", parents=[common], help="保存した応答 XML を変換する（API を呼ばない）")
     p.add_argument("file", metavar="応答XMLファイル")
 
+    p = sub.add_parser("download", help="足りない全件・差分ファイルを法人番号公表サイトからダウンロードする（ID 不要）")
+    p.add_argument("folder", metavar="フォルダ", help="ダウンロードしたファイルを置くフォルダ")
+    p.add_argument(
+        "--area",
+        default="00",
+        metavar="コード",
+        help="全件ファイルの地域: 00 全国（既定）, 01〜47 都道府県コード, 99 国外",
+    )
+    p.add_argument(
+        "--type",
+        choices=["csv", "csv-sjis", "xml"],
+        default="csv",
+        help="形式: csv（Unicode 版、既定）, csv-sjis（Shift_JIS 版）, xml",
+    )
+    p.add_argument(
+        "--all-date",
+        type=_date,
+        metavar="YYYY-MM-DD",
+        help="全件ファイルを置いていない場合に、反映済みの全件の日付（差分だけをダウンロードする）",
+    )
+    p.add_argument("--no-diff", action="store_true", help="最新の全件ファイルだけをダウンロードする")
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help="手元にあるファイルもダウンロードし直して上書きする（最新の全件と、その後の差分すべて）",
+    )
+    p.add_argument("--dry-run", action="store_true", help="何をダウンロードするかの表示だけをする")
+    p.add_argument(
+        "--interval",
+        type=_non_negative,
+        default=DEFAULT_INTERVAL_MS,
+        metavar="ミリ秒",
+        help=f"続けて取得する間隔（既定: {DEFAULT_INTERVAL_MS}）",
+    )
+
     p = sub.add_parser(
         "check", help="全件ファイル以降の差分ファイルがそろっているかを調べる（--api のときだけ ID が必要）"
     )
@@ -290,7 +333,7 @@ def _too_many_numbers(count: int, history: bool) -> str:
         "（短時間の大量アクセスは利用規約で禁止されています）。\n"
         "件数が多いときは、国税庁 法人番号公表サイトの全件データ（zip、Unicode 版）をダウンロードして使ってください。"
         "アプリケーションIDは不要です。\n"
-        "  ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/\n"
+        "  houjin download <フォルダ> --no-diff\n"
         "  houjin file <ダウンロードしたzip> --list <一覧ファイル>"
     )
     if history:
@@ -509,6 +552,7 @@ def run(
     *,
     getenv: Callable[[str], str | None] = os.environ.get,
     client_factory: ClientFactory | None = None,
+    downloader_factory: Callable[[], BulkFileDownloader] = BulkFileDownloader,
 ) -> int:
     """houjin コマンドを実行して終了コードを返す（テスト用に入出力を差し替えられる）。"""
     parser = build_parser()
@@ -554,6 +598,17 @@ def run(
             c.on_retry = notify_retry
             clients.append(c)
             return c
+
+        def create_downloader() -> BulkFileDownloader:
+            d = downloader_factory()
+            d.on_retry = notify_retry
+            return d
+
+        if args.command == "download":
+            try:
+                return EXIT_OK if run_download(args, stdout, stderr, create_downloader) else EXIT_ERROR
+            except DownloadUsageError as e:
+                raise UsageError(str(e)) from None
 
         if args.command == "check":
             try:
@@ -613,6 +668,7 @@ def run(
         return EXIT_ERROR
     except (
         HoujinBangouApiError,
+        BulkFileDownloadError,
         HoujinBangouFormatError,
         httpx.HTTPError,
         ParseError,

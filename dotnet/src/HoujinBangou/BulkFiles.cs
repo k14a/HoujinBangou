@@ -50,7 +50,10 @@ public sealed record BulkFileName(string Path, BulkFileKind Kind, DateOnly Date,
 /// 差分ファイルの提供日。法人番号公表サイトの説明に従い、土日・祝日・12 月 29 日〜1 月 3 日を除いた日に提供される。
 /// </summary>
 public static class DiffFileCalendar {
-    /// <summary>差分ファイルが提供される期間（日数）。これより古い差分はダウンロードできない。</summary>
+    /// <summary>
+    /// 差分ファイルが提供される数（提供日で数えて 40 日分）。これより古い差分はダウンロードできない。
+    /// 暦の 40 日ではない（2026-12-26 のサイトには、58 日前の 2026-10-29 までの 40 個があった）。
+    /// </summary>
     public const int RetentionDays = 40;
 
     /// <summary>その日の差分ファイルが提供される日なら true。</summary>
@@ -64,6 +67,19 @@ public static class DiffFileCalendar {
         }
 
         return !JapaneseHolidays.IsHoliday(date);
+    }
+
+    /// <summary><paramref name="today"/> の分まで提供されているとき、まだダウンロードできる最も古い差分の日付。</summary>
+    public static DateOnly GetOldestAvailable(DateOnly today) {
+        var d = today;
+        for (var count = IsProvidedOn(d) ? 1 : 0; count < RetentionDays;) {
+            d = d.AddDays(-1);
+            if (IsProvidedOn(d)) {
+                count++;
+            }
+        }
+
+        return d;
     }
 
     /// <summary><paramref name="after"/> の翌日から <paramref name="until"/> までの提供日。</summary>
@@ -90,7 +106,7 @@ public sealed record DiffCoverageResult {
     /// <summary>足りない差分の日付。</summary>
     public required IReadOnlyList<DateOnly> MissingDates { get; init; }
 
-    /// <summary>足りない差分のうち、提供期間（40 日）を過ぎてもうダウンロードできないと思われる日付。</summary>
+    /// <summary>足りない差分のうち、提供期間（40 日分）を過ぎてもうダウンロードできないと思われる日付。</summary>
     public required IReadOnlyList<DateOnly> ExpiredDates { get; init; }
 
     /// <summary>全件ファイルの日付以前の差分（全件に含まれているので不要）。</summary>
@@ -111,12 +127,12 @@ public static class DiffCoverage {
     /// <param name="allDate">全件ファイルの日付（その日の更新分まで含む。2026-11-30 の全件ファイルで確認）。</param>
     /// <param name="diffDates">持っている差分ファイルの日付。</param>
     /// <param name="until">どの日までの差分を求めるか。通常は「最新の差分が提供済みの日」（今日の分がまだ出ていなければ前の提供日）。</param>
-    /// <param name="today">提供期間（40 日）の判定に使う今日の日付。省略すると <paramref name="until"/>。</param>
+    /// <param name="today">提供期間（40 日分）の判定に使う今日の日付。省略すると <paramref name="until"/>。</param>
     public static DiffCoverageResult Check(DateOnly allDate, IEnumerable<DateOnly> diffDates, DateOnly until, DateOnly? today = null) {
         var have = diffDates.ToHashSet();
         var expected = DiffFileCalendar.GetProvidedDates(allDate, until).ToList();
         var missing = expected.Where(d => !have.Contains(d)).ToList();
-        var oldest = (today ?? until).AddDays(-DiffFileCalendar.RetentionDays);
+        var oldest = DiffFileCalendar.GetOldestAvailable(today ?? until);
         return new DiffCoverageResult {
             AllDate = allDate,
             Until = until,

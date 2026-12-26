@@ -15,6 +15,7 @@ from houjin_bangou.bulk_files import (
     get_holidays,
     is_diff_provided_on,
     is_holiday,
+    oldest_available_diff,
     verify_bulk_file,
 )
 from houjin_bangou.changes import CorporationChange, group_changes
@@ -23,6 +24,7 @@ from houjin_bangou.codes import CLOSE_CAUSE, KIND, PROCESS, CorporationCategory,
 from houjin_bangou.comparison import DiffFileComparisonResult, compare_diff_file
 from houjin_bangou.constants import APP_ID_ENVIRONMENT_VARIABLE, ATTRIBUTION
 from houjin_bangou.corporate_number import compute_check_digit, is_valid
+from houjin_bangou.downloader import BulkFileDownloader, BulkFileDownloadError, BulkFileFormat, BulkFileLink
 from houjin_bangou.errors import (
     BulkFileErrorReason,
     BulkFileFormatError,
@@ -63,6 +65,11 @@ __all__ = [
     "BulkFileVerification",
     "check_file_format",
     "BulkFileName",
+    "BulkFileDownloader",
+    "BulkFileDownloadError",
+    "BulkFileFormat",
+    "BulkFileLink",
+    "oldest_available_diff",
     "BulkFileKind",
     "DIFF_RETENTION_DAYS",
     "APP_ID_ENVIRONMENT_VARIABLE",

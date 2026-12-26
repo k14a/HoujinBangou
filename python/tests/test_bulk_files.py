@@ -15,6 +15,7 @@ from houjin_bangou import (
     diff_provided_dates,
     get_holidays,
     is_holiday,
+    oldest_available_diff,
     verify_bulk_file,
 )
 
@@ -112,12 +113,12 @@ def test_other_names_are_not_bulk_files(path: str) -> None:
 
 def test_coverage_reports_missing_expired_unneeded_and_unexpected_dates() -> None:
     have = [D(2026, 11, 27), D(2026, 12, 1), D(2026, 12, 3), D(2026, 12, 5)]
-    r = check_diff_coverage(D(2026, 11, 30), have, D(2026, 12, 4), today=D(2027, 1, 12))
+    r = check_diff_coverage(D(2026, 11, 30), have, D(2026, 12, 4), today=D(2027, 2, 3))
 
     assert not r.is_complete
     assert r.expected_dates == (D(2026, 12, 1), D(2026, 12, 2), D(2026, 12, 3), D(2026, 12, 4))
     assert r.missing_dates == (D(2026, 12, 2), D(2026, 12, 4))
-    assert r.expired_dates == (D(2026, 12, 2),)  # 2027-01-12 の 40 日前は 2026-12-03
+    assert r.expired_dates == (D(2026, 12, 2),)  # 2027-02-03 から数えて 40 個目の提供日は 2026-12-03
     assert r.unneeded_dates == (D(2026, 11, 27),)
     assert r.unexpected_dates == (D(2026, 12, 5),)  # 土曜日
 
@@ -298,3 +299,9 @@ def test_comparison_ignores_latest_and_names_but_counts_duplicates() -> None:
     twice = compare_diff_file([row], [api, api])
     assert len(twice.missing_from_file) == 1
     assert twice.only_in_file == ()
+
+
+def test_oldest_available_diff_counts_provided_dates() -> None:
+    # 2026-12-26（土）のサイトの一覧は 2026-12-25 から 2026-10-29 までの 40 個だった
+    assert oldest_available_diff(D(2026, 12, 26)) == D(2026, 10, 29)
+    assert oldest_available_diff(D(2026, 12, 25)) == D(2026, 10, 29)
