@@ -56,6 +56,8 @@ touch "$tmp/c/00_zenkoku_all_20261130.zip" "$tmp/c/diff_20261201.zip" "$tmp/c/di
 check_text "$tmp/c" --today 2026-12-15
 check_text "$tmp/c" --today 2027-01-20 --until 2027-01-19
 check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --verify
+# テスト専用の鍵による署名なので、「国税庁の鍵による署名ではありません」になる
+check_text "$DATA/bulk/signed/diff_20261208.zip" --all-date 2026-12-07 --until 2026-12-08 --today 2026-12-09 --verify
 # --api は、API を呼ばずに終わる場合（突き合わせるファイルがない、アプリケーションID がない）だけを比べる
 HOUJIN_BANGOU_APP_ID=dummy check_text "$tmp/c" --all-date 2026-12-10 --until 2026-12-11 --api
 HOUJIN_BANGOU_APP_ID='' check_text "$tmp/c" --all-date 2026-12-08 --until 2026-12-09 --api
@@ -98,7 +100,7 @@ cp "$csv" "$b/csv.xml"; cp "$csv" "$b/csv.zip"; cp "$DATA/num_two.xml" "$b/xml.c
 cp "$DATA/bulk/signed/diff_20261208.zip" "$b/zip.csv"
 head -c -60 "$csv" >"$b/cut.csv"
 head -c -200 "$DATA/bulk/saitama_all_xml_head.xml" >"$b/cut.xml"
-head -c 90000 "$DATA/bulk/signed/diff_20261208.zip" >"$b/cut.zip"
+head -c 5000 "$DATA/bulk/signed/diff_20261208.zip" >"$b/cut.zip"
 sed 's/1000012160013/1.00001E+12/' "$csv" >"$b/excel.csv"
 $CS file "$csv" -f csv >"$b/houjin_output.csv"
 python3 -c "

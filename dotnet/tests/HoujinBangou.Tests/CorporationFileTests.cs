@@ -282,12 +282,12 @@ public class CorporationFileTests : IDisposable {
     public async Task Truncated_files_are_reported_as_corrupted() {
         var csv = BulkCsv;
         var xml = File.ReadAllBytes(TestData.Path("bulk/saitama_all_xml_head.xml"));
-        var zip = File.ReadAllBytes(TestData.Path("bulk/signed/diff_20261208.zip"));
+        var zip = File.ReadAllBytes(TestData.SignedZip);
         string[] paths = [
             this.Write("row.csv", csv[..^60]),
             this.Write("quote.csv", csv[..csv.AsSpan().LastIndexOf((byte)'"')]),
             this.Write("cut.xml", xml[..^200]),
-            this.Write("cut.zip", zip[..90_000]),
+            this.Write("cut.zip", zip[..(zip.Length / 2)]),
         ];
         foreach (var path in paths) {
             var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => ToListAsync(CorporationFile.ReadAsync(path)));
@@ -330,7 +330,7 @@ public class CorporationFileTests : IDisposable {
     public async Task Zip_containing_zip_is_an_error() {
         var path = Path.Combine(this._dir, "outer.zip");
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create)) {
-            zip.CreateEntryFromFile(TestData.Path("bulk/signed/diff_20261208.zip"), "diff_20261208.zip");
+            zip.CreateEntryFromFile(TestData.SignedZip, "diff_20261208.zip");
         }
 
         var ex = await Assert.ThrowsAsync<CorporationFileFormatException>(() => CorporationFile.CheckFormatAsync(path));

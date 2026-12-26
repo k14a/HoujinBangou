@@ -17,6 +17,8 @@ from houjin_bangou.downloader import parse_links
 from tests.helpers import DATA
 
 ZIP = (DATA / "bulk" / "signed" / "diff_20261208.zip").read_bytes()
+CUT_ZIP = ZIP[: len(ZIP) // 2]
+pytestmark = pytest.mark.usefixtures("use_test_key")
 D = date
 AREAS = {"00": "zenkoku", "01": "hokkaido", "13": "tokyo", "99": "kokugai"}
 
@@ -136,7 +138,7 @@ def test_downloads_verified_file_with_form(site: FakeSite, tmp_path: Path) -> No
     assert ["00000000-0000-0000-0000-000000000000"] in form.values()
 
 
-@pytest.mark.parametrize("body", [b"", ZIP[:90000], ZIP.replace(b"diff_20261208.csv.asc", b"diff_20261208.csv.txt")])
+@pytest.mark.parametrize("body", [b"", CUT_ZIP, ZIP.replace(b"diff_20261208.csv.asc", b"diff_20261208.csv.txt")])
 def test_broken_or_unsigned_file_is_not_saved(site: FakeSite, tmp_path: Path, body: bytes) -> None:
     site.body = body
     d = site.downloader()
@@ -188,7 +190,7 @@ def test_existing_files_are_not_downloaded_again(site: FakeSite, tmp_path: Path)
 
 def test_force_overwrites_existing_files(site: FakeSite, tmp_path: Path) -> None:
     put(tmp_path, "00_zenkoku_all_20261130.zip", "diff_20261127.zip", "diff_20261224.zip")
-    (tmp_path / "diff_20261225.zip").write_bytes(ZIP[:90000])  # 壊れたファイル
+    (tmp_path / "diff_20261225.zip").write_bytes(CUT_ZIP)  # 壊れたファイル
     assert site.run(str(tmp_path))[0] == EXIT_ERROR
     code, _, err = site.run(str(tmp_path), "--force")
     assert code == EXIT_OK, err
@@ -210,7 +212,7 @@ def test_force_overwrites_existing_files(site: FakeSite, tmp_path: Path) -> None
 
 def test_force_keeps_existing_file_when_download_fails(site: FakeSite, tmp_path: Path) -> None:
     put(tmp_path, "diff_20261225.zip")
-    site.body = ZIP[:90000]
+    site.body = CUT_ZIP
     code, _, err = site.run(str(tmp_path), "--force", "--all-date", "2026-12-24")
     assert code == EXIT_ERROR
     assert "最初からダウンロードし直します" in err

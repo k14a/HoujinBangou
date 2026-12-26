@@ -4,10 +4,11 @@ using System.Text;
 namespace HoujinBangou.Tests;
 
 public class BulkFileSignatureTests : IDisposable {
-    // 法人番号公表サイトからダウンロードした差分ファイル（Unicode 版 CSV と、その署名 .asc 入り）
-    private static readonly string SignedZip = TestData.Path("bulk/signed/diff_20261208.zip");
+    private static readonly string SignedZip = TestData.SignedZip;
 
     private readonly string _dir = Directory.CreateTempSubdirectory("houjin-sig-tests").FullName;
+
+    public BulkFileSignatureTests() => TestData.UseTestKey();
 
     public void Dispose() => Directory.Delete(this._dir, recursive: true);
 
@@ -18,13 +19,23 @@ public class BulkFileSignatureTests : IDisposable {
     }
 
     [Fact]
-    public async Task Signed_zip_from_nta_is_valid() {
+    public async Task Signed_zip_is_valid() {
         var checks = await BulkFileSignature.VerifyFileAsync(SignedZip);
 
         var check = Assert.Single(checks);
         Assert.Equal("diff_20261208.csv", check.Name);
         Assert.Equal(SignatureStatus.Valid, check.Status);
         Assert.Equal(new DateOnly(2026, 12, 8), DateOnly.FromDateTime(check.SignedAt!.Value.UtcDateTime));
+    }
+
+    [Fact]
+    public async Task Signature_by_other_key_is_invalid_with_nta_key() {
+        BulkFileSignature.UseTestKey(null); // 実際に使うときと同じ、国税庁の鍵
+
+        var check = Assert.Single(await BulkFileSignature.VerifyFileAsync(SignedZip));
+
+        Assert.Equal(SignatureStatus.Invalid, check.Status);
+        Assert.Equal("国税庁の鍵による署名ではありません", check.Reason);
     }
 
     [Fact]
@@ -52,7 +63,7 @@ public class BulkFileSignatureTests : IDisposable {
     [Fact]
     public async Task Modified_data_inside_zip_is_invalid() {
         var (csv, asc) = this.Extract();
-        File.AppendAllText(csv, "2203,9999999999999\n");
+        File.AppendAllText(csv, "301,9999999999999\n");
         var zip = Path.Combine(this._dir, "tampered", "diff_20261208.zip");
         Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
         using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create)) {
@@ -94,6 +105,6 @@ public class BulkFileSignatureTests : IDisposable {
             stdout, new StringWriter(), _ => null);
 
         Assert.Equal(0, exit);
-        Assert.Contains("（2,202 行、署名 OK）", stdout.ToString());
+        Assert.Contains("（300 行、署名 OK）", stdout.ToString());
     }
 }

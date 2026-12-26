@@ -6,6 +6,12 @@ namespace HoujinBangou.Tests;
 internal static class TestData {
     public static string Path(string name) => System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", name);
     public static string Read(string name) => File.ReadAllText(Path(name));
+
+    /// <summary>架空の法人を、テスト専用の鍵で署名した差分ファイル（Unicode 版 CSV と .asc）。</summary>
+    public static string SignedZip => Path("bulk/signed/diff_20261208.zip");
+
+    /// <summary>SignedZip を正しい署名とみなすように、テスト専用の鍵を使う。</summary>
+    public static void UseTestKey() => BulkFileSignature.UseTestKey(Read("bulk/signed/test_key.asc"));
 }
 
 /// <summary>リクエストを記録し、用意した応答を順に返すハンドラー。</summary>

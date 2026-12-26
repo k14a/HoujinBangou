@@ -55,7 +55,13 @@ public static class BulkFileSignature {
         -----END PGP PUBLIC KEY BLOCK-----
         """;
 
-    private static readonly Lazy<PublicKey> Key = new(() => PublicKey.Parse(PublicKeyArmored));
+    private static readonly Lazy<PublicKey> NtaKey = new(() => PublicKey.Parse(PublicKeyArmored, PublicKeyFingerprint));
+
+    // テスト専用の鍵。値は設定した非同期フローの中だけで有効で、並行するほかの処理には影響しない
+    private static readonly AsyncLocal<PublicKey?> TestKey = new();
+
+    /// <summary>テスト用のデータを確かめるために、国税庁の鍵の代わりに使う鍵を設定する（null で元に戻す）。テスト専用。</summary>
+    internal static void UseTestKey(string? armored) => TestKey.Value = armored is null ? null : PublicKey.Parse(armored);
 
     /// <summary>
     /// データと署名（.asc の中身）を受け取り、国税庁の鍵による正しい署名かを確かめる。
@@ -93,9 +99,10 @@ public static class BulkFileSignature {
             return new SignatureCheck(name, SignatureStatus.Invalid, sig.CreatedAt, "データが署名と一致しません");
         }
 
+        var key = TestKey.Value ?? NtaKey.Value;
         using var rsa = RSA.Create();
-        rsa.ImportParameters(new RSAParameters { Modulus = Key.Value.Modulus, Exponent = Key.Value.Exponent });
-        var ok = rsa.VerifyHash(digest, PadLeft(sig.RsaSignature, Key.Value.Modulus.Length), hashName, RSASignaturePadding.Pkcs1);
+        rsa.ImportParameters(new RSAParameters { Modulus = key.Modulus, Exponent = key.Exponent });
+        var ok = rsa.VerifyHash(digest, PadLeft(sig.RsaSignature, key.Modulus.Length), hashName, RSASignaturePadding.Pkcs1);
         return ok
             ? new SignatureCheck(name, SignatureStatus.Valid, sig.CreatedAt)
             : new SignatureCheck(name, SignatureStatus.Invalid, sig.CreatedAt, "国税庁の鍵による署名ではありません");
@@ -147,9 +154,9 @@ public static class BulkFileSignature {
         return padded;
     }
 
-    /// <summary>公開鍵（v4・RSA）。読み込み時にフィンガープリントを確かめる。</summary>
+    /// <summary>公開鍵（v4・RSA）。expectedFingerprint を渡すと、読み込み時にフィンガープリントを確かめる。</summary>
     private sealed record PublicKey(byte[] Modulus, byte[] Exponent) {
-        public static PublicKey Parse(string armored) {
+        public static PublicKey Parse(string armored, string? expectedFingerprint = null) {
             var (tag, body) = OpenPgp.ReadPackets(OpenPgp.Dearmor(armored)).First();
             if (tag != 6 || body[0] != 4 || body[5] != 1) {
                 throw new FormatException("公開鍵は v4 の RSA 鍵である必要があります。");
@@ -162,7 +169,7 @@ public static class BulkFileSignature {
             // フィンガープリント = SHA-1(0x99 || 2 バイトの長さ || 公開鍵パケットの本体)
             var prefix = new byte[] { 0x99, (byte)(body.Length >> 8), (byte)body.Length };
             var fingerprint = Convert.ToHexString(SHA1.HashData([.. prefix, .. body]));
-            if (fingerprint != PublicKeyFingerprint) {
+            if (expectedFingerprint is not null && fingerprint != expectedFingerprint) {
                 throw new InvalidOperationException($"埋め込んだ公開鍵のフィンガープリントが掲載値と違います: {fingerprint}");
             }
 

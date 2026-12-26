@@ -41,7 +41,7 @@ API のエラーは `HoujinBangouApiError`（`status_code`・`error_code`・`api
 ## インストール
 
 PyPI には公開していません。[Releases](https://github.com/k14a/HoujinBangou/releases) から `.whl` をダウンロードして入れます（ライブラリと CLI の両方が入ります）。
-リポジトリが非公開なので、[GitHub CLI](https://cli.github.com/) でログインしてからダウンロードするのが簡単です。
+[GitHub CLI](https://cli.github.com/) を使う場合は、次のようにします。
 
 ```sh
 gh release download v0.1.0 -R k14a/HoujinBangou -p '*.whl'

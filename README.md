@@ -216,6 +216,7 @@ CSV / TSV とメッセージはバイト単位、JSON は内容で比べます�
 
 3. GitHub Actions（`release.yml`）が CI と同じ確認をしたあと、両版のパッケージと変更内容を Releases に置く。NuGet と PyPI には公開しない
 
+不具合の報告や変更の提案は [CONTRIBUTING.md](CONTRIBUTING.md)、脆弱性の報告は [SECURITY.md](SECURITY.md) を見てください。
 今後の作業は [TODO.md](TODO.md)、終わった作業は [TODO_ARCHIVE.md](TODO_ARCHIVE.md) にあります。
 
 ## 出典・利用規約
@@ -226,4 +227,4 @@ CSV / TSV とメッセージはバイト単位、JSON は内容で比べます�
 
 ## ライセンス
 
-[MIT](LICENSE)
+[MIT](LICENSE)。ただし、`testdata/` にある国税庁のデータは対象外です（[出典](testdata/README.md#出典)）。

@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_call: # release.yml から、公開の前に同じ確認をする
 
+permissions:
+  contents: read
+
 jobs:
   dotnet:
     runs-on: ubuntu-latest

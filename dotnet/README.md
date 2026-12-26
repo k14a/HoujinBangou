@@ -67,7 +67,7 @@ await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip")
 ## インストール
 
 NuGet には公開していません。[Releases](https://github.com/k14a/HoujinBangou/releases) から `.nupkg` をダウンロードして、そのフォルダを指定します。
-リポジトリが非公開なので、[GitHub CLI](https://cli.github.com/) でログインしてからダウンロードするのが簡単です。
+[GitHub CLI](https://cli.github.com/) を使う場合は、次のようにします。
 
 ```sh
 gh release download v0.1.0 -R k14a/HoujinBangou -p '*.nupkg' -D houjin-packages
