@@ -63,7 +63,7 @@ internal static class BulkFileCheck {
             await stdout.WriteLineAsync($"差分ファイル: {result.MissingDates.Count} 日分が足りません: {Join(result.MissingDates)}");
             if (result.ExpiredDates.Count > 0) {
                 await stdout.WriteLineAsync(
-                    $"  うち {Join(result.ExpiredDates)} は提供期間（{DiffFileCalendar.RetentionDays} 日）を過ぎている可能性があります。次の全件ファイルを待つか、Web-API で取り直してください。");
+                    $"  うち {Join(result.ExpiredDates)} は提供期間（{DiffFileCalendar.RetentionDays} 日分）を過ぎている可能性があります。次の全件ファイルを待つか、Web-API で取り直してください。");
             }
         }
         if (result.UnneededDates.Count > 0) {
@@ -244,9 +244,9 @@ internal static class BulkFileCheck {
         }
     }
 
-    private static string Format(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    internal static string Format(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string Count(long n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+    internal static string Count(long n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
 
-    private static string Join(IEnumerable<DateOnly> dates) => string.Join(", ", dates.Select(Format));
+    internal static string Join(IEnumerable<DateOnly> dates) => string.Join(", ", dates.Select(Format));
 }

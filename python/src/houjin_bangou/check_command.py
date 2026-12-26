@@ -88,7 +88,7 @@ def run_check(
         if result.expired_dates:
             stdout.write(
                 f"  うち {_join(result.expired_dates)} は"
-                f"提供期間（{DIFF_RETENTION_DAYS} 日）を過ぎている可能性があります。"
+                f"提供期間（{DIFF_RETENTION_DAYS} 日分）を過ぎている可能性があります。"
                 "次の全件ファイルを待つか、Web-API で取り直してください。\n"
             )
     if result.unneeded_dates:

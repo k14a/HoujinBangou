@@ -131,22 +131,26 @@ def verify_file_signatures(path: str | PathLike[str]) -> list[SignatureCheck]:
     展開済みの CSV・XML なら、同じフォルダの「ファイル名 + .asc」で確かめる。
     """
     path = os.fspath(path)
-    results: list[SignatureCheck] = []
     if path.lower().endswith(".zip"):
-        with zipfile.ZipFile(path) as z:
-            names = set(z.namelist())
-            for entry in sorted(filter(is_data_entry, names)):
-                if entry + ".asc" not in names:
-                    results.append(SignatureCheck(entry, SignatureStatus.MISSING))
-                    continue
-                with z.open(entry) as data, z.open(entry + ".asc") as asc:
-                    results.append(verify_signature(entry, data, asc))
-    else:
-        name = os.path.basename(path)
-        if not os.path.isfile(path + ".asc"):
-            return [SignatureCheck(name, SignatureStatus.MISSING)]
-        with open(path, "rb") as data, open(path + ".asc", "rb") as asc:
-            results.append(verify_signature(name, data, asc))
+        return verify_zip_signatures(path)
+    name = os.path.basename(path)
+    if not os.path.isfile(path + ".asc"):
+        return [SignatureCheck(name, SignatureStatus.MISSING)]
+    with open(path, "rb") as data, open(path + ".asc", "rb") as asc:
+        return [verify_signature(name, data, asc)]
+
+
+def verify_zip_signatures(path: str) -> list[SignatureCheck]:
+    """zip の中の CSV・XML ごとに署名を確かめる。拡張子は見ない。"""
+    results: list[SignatureCheck] = []
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        for entry in sorted(filter(is_data_entry, names)):
+            if entry + ".asc" not in names:
+                results.append(SignatureCheck(entry, SignatureStatus.MISSING))
+                continue
+            with z.open(entry) as data, z.open(entry + ".asc") as asc:
+                results.append(verify_signature(entry, data, asc))
     return results
 
 

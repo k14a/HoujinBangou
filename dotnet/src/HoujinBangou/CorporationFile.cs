@@ -121,6 +121,32 @@ public static class CorporationFile {
         }
     }
 
+    /// <summary>一括ファイルの形式を、先頭だけを読んで調べる（同じ名前で 3 つの形式があり、名前では分からない）。</summary>
+    internal static BulkFileFormat DetectFormat(string path) {
+        if (!Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase)) {
+            return Detect(Path.GetFileName(path), ReadHead(path));
+        }
+
+        using var zip = OpenZip(path);
+        var entry = GetDataEntries(zip, path)[0];
+        if (GetKind(entry.FullName) == FileKind.Xml) {
+            return BulkFileFormat.XmlUnicode;
+        }
+
+        using var s = OpenEntry(entry, $"{Path.GetFileName(path)} の中の {entry.FullName}");
+        var head = new byte[DetectBytes];
+        try {
+            return Detect(entry.FullName, head[..s.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)]);
+        } catch (InvalidDataException ex) {
+            throw Corrupted($"{Path.GetFileName(path)} の中の {entry.FullName} を読めません。", ex);
+        }
+
+        static BulkFileFormat Detect(string name, byte[] head)
+            => GetKind(name) == FileKind.Xml ? BulkFileFormat.XmlUnicode
+                : LooksLikeUtf8(head, head.Length < DetectBytes) ? BulkFileFormat.CsvUnicode
+                : BulkFileFormat.CsvShiftJis;
+    }
+
     /// <summary>中身の種類を推測するために、ファイルの先頭を読む。</summary>
     internal static byte[] ReadHead(string path) {
         var head = new byte[DetectBytes];

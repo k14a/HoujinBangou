@@ -22,7 +22,7 @@ internal static class CliApp {
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--api", "--force", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--api", "--force", "--no-diff", "--dry-run", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -42,6 +42,8 @@ internal static class CliApp {
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                       [--list <一覧ファイル> [--column <列名>]]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
+          houjin download <フォルダ> [--area <コード>] [--type csv|csv-sjis|xml] [--all-date <YYYY-MM-DD>] [--no-diff] [--dry-run]
+                                              (足りない全件・差分ファイルを法人番号公表サイトからダウンロードする。ID不要)
           houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify] [--api]
                                               (全件ファイル以降の差分ファイルがそろっているかを調べる。--api のときだけ ID が必要)
 
@@ -49,7 +51,7 @@ internal static class CliApp {
           -f, --format json|csv|tsv  出力形式（既定: json）
           -o, --output <path>     ファイルに出力（既定: 標準出力。UTF-8）
               --bom               UTF-8 の BOM を付ける（Excel で CSV を開く場合など）
-              --interval <ms>     --all や check --api で続けて取得する間隔（既定: 1000）
+              --interval <ms>     --all・check --api・download で続けて取得する間隔（既定: 1000）
           -h, --help              このヘルプを表示
               --version           バージョンを表示
 
@@ -73,8 +75,18 @@ internal static class CliApp {
               読む前に形式を確かめ、一括ファイルでなければ何が違うかを表示して止まります。
               CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
 
+        download: フォルダの中を見て、最新にするのに足りないファイルだけをダウンロードします。繰り返し実行できます。
+              全件ファイルがなければ最新の全件と、その後の差分すべて。あれば足りない差分だけです。
+              続きの差分がもう提供されていないときは、最新の全件からやり直します。
+              --area は全件ファイルの地域: 00 全国（既定）, 01〜47 都道府県コード, 99 国外。差分は全国分だけです。
+              --type は形式: csv（Unicode 版、既定）, csv-sjis（Shift_JIS 版）, xml。形式ごとにフォルダを分けてください。
+              --all-date は全件ファイルを手元に置いていない場合に、反映済みの全件の日付を指定します（差分だけをダウンロードします）。
+              --no-diff は最新の全件ファイルだけ、--dry-run は何をダウンロードするかの表示だけです。
+              保存する前に国税庁の PGP 署名を確かめます。差分は提供日の 16 時頃に公開されます。
+              差分が足りず最新にできないときは終了コード 1 になります。
+
         check: 全件ファイルのうち最新の日付を基準に、その翌日から --until（既定: 今日より前の最後の提供日）までの
-              差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分まで
+              差分がそろっているかを調べます。差分は土日・祝日・12/29〜1/3 を除く日に提供され、過去 40 日分（提供日で数えて）まで
               ダウンロードできます。フォルダを指定すると中のファイルをすべて調べます。
               --all-date は全件ファイルを手元に置いていない場合に、反映済みの全件の日付を指定します。
               --today は今日の日付（既定: 日本時間の今日）。提供期間の判定と --until の既定値に使います。
@@ -100,6 +112,7 @@ internal static class CliApp {
         TextWriter stderr,
         Func<string, string?> getEnvironmentVariable,
         Func<HoujinBangouClientOptions, HoujinBangouClient>? clientFactory = null,
+        Func<BulkFileDownloaderOptions, BulkFileDownloader>? downloaderFactory = null,
         CancellationToken cancellationToken = default) {
         var outputStarted = false;
         try {
@@ -119,6 +132,9 @@ internal static class CliApp {
                 return ExitOk;
             }
 
+            void NotifyRetry(HoujinBangouRetry r) => stderr.WriteLine(
+                string.Create(CultureInfo.InvariantCulture, $"注意: {ErrorMessage(r.Exception)} {r.Delay.TotalSeconds:0.###} 秒後に再試行します（{r.Attempt}/{r.MaxRetries}）。"));
+
             HoujinBangouClient CreateClient(int interval) {
                 var appId = getEnvironmentVariable(HoujinBangouClientOptions.DefaultEnvironmentVariable);
                 if (string.IsNullOrWhiteSpace(appId)) {
@@ -128,14 +144,19 @@ internal static class CliApp {
                 var options = new HoujinBangouClientOptions {
                     ApplicationId = appId.Trim(),
                     DivisionRequestInterval = TimeSpan.FromMilliseconds(interval),
-                    Retrying = r => stderr.WriteLine(
-                        string.Create(CultureInfo.InvariantCulture, $"注意: {ErrorMessage(r.Exception)} {r.Delay.TotalSeconds:0.###} 秒後に再試行します（{r.Attempt}/{r.MaxRetries}）。")),
+                    Retrying = NotifyRetry,
                 };
                 return clientFactory?.Invoke(options) ?? new HoujinBangouClient(options);
             }
 
             if (command == "check") {
                 return await BulkFileCheck.RunAsync(parsed, stdout, stderr, CreateClient, cancellationToken);
+            }
+
+            if (command == "download") {
+                var options = new BulkFileDownloaderOptions { Retrying = NotifyRetry };
+                return await BulkFileDownloadCommand.RunAsync(
+                    parsed, stdout, stderr, () => downloaderFactory?.Invoke(options) ?? new BulkFileDownloader(options), cancellationToken);
             }
 
             if (command == "template") {
@@ -204,7 +225,7 @@ internal static class CliApp {
         } catch (MissingAppIdException) {
             await stderr.WriteLineAsync($"エラー: 環境変数 {HoujinBangouClientOptions.DefaultEnvironmentVariable} にアプリケーションIDを設定してください。");
             return ExitNoAppId;
-        } catch (Exception ex) when (ex is HoujinBangouApiException or TaskCanceledException { InnerException: TimeoutException }) {
+        } catch (Exception ex) when (ex is HoujinBangouApiException or BulkFileDownloadException or TaskCanceledException { InnerException: TimeoutException }) {
             await stderr.WriteLineAsync($"エラー: {ErrorMessage(ex)}");
             await WriteIncompleteNoteAsync(outputStarted, stderr);
             return ExitError;
@@ -234,7 +255,7 @@ internal static class CliApp {
     private const string NotBulkFileHint = """
         国税庁 法人番号公表サイトからダウンロードした全件データか差分データ（zip、または展開した CSV / XML）を指定してください。
         Excel などで保存し直したファイルは読めません。
-          ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+          ダウンロード: houjin download <フォルダ>（または https://www.houjin-bangou.nta.go.jp/download/zenken/ ）
         法人番号の一覧ファイルは --list で指定します。
           houjin file <一括ファイル> --list <一覧ファイル>
         """;
@@ -416,7 +437,7 @@ internal static class CliApp {
         var message = string.Create(CultureInfo.InvariantCulture, $"""
             法人番号が {count:N0} 件あります。Web-API で一度に取得できるのは {MaxNumbers:N0} 件までです（短時間の大量アクセスは利用規約で禁止されています）。
             件数が多いときは、国税庁 法人番号公表サイトの全件データ（zip、Unicode 版）をダウンロードして使ってください。アプリケーションIDは不要です。
-              ダウンロード: https://www.houjin-bangou.nta.go.jp/download/zenken/
+              houjin download <フォルダ> --no-diff
               houjin file <ダウンロードしたzip> --list <一覧ファイル>
             """);
         return history

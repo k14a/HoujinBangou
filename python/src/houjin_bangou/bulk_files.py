@@ -91,7 +91,10 @@ def _autumnal_equinox_day(year: int) -> int:
 # ---- 差分の提供日 ----
 
 DIFF_RETENTION_DAYS = 40
-"""差分ファイルが提供される期間（日数）。これより古い差分はダウンロードできない。"""
+"""差分ファイルが提供される数（提供日で数えて 40 日分）。これより古い差分はダウンロードできない。
+
+暦の 40 日ではない（2026-12-26 のサイトには、58 日前の 2026-10-29 までの 40 個があった）。
+"""
 
 
 def is_diff_provided_on(d: date) -> bool:
@@ -110,6 +113,16 @@ def diff_provided_dates(after: date, until: date) -> Iterator[date]:
         if is_diff_provided_on(d):
             yield d
         d += timedelta(days=1)
+
+
+def oldest_available_diff(today: date) -> date:
+    """``today`` の分まで提供されているとき、まだダウンロードできる最も古い差分の日付。"""
+    d = today
+    count = int(is_diff_provided_on(d))
+    while count < DIFF_RETENTION_DAYS:
+        d -= timedelta(days=1)
+        count += is_diff_provided_on(d)
+    return d
 
 
 # ---- ファイル名 ----
@@ -186,7 +199,7 @@ class DiffCoverageResult:
     missing_dates: tuple[date, ...]
     """足りない差分の日付。"""
     expired_dates: tuple[date, ...]
-    """足りない差分のうち、提供期間（40 日）を過ぎてもうダウンロードできないと思われる日付。"""
+    """足りない差分のうち、提供期間（40 日分）を過ぎてもうダウンロードできないと思われる日付。"""
     unneeded_dates: tuple[date, ...]
     """全件ファイルの日付以前の差分（全件に含まれているので不要）。"""
     unexpected_dates: tuple[date, ...]
@@ -204,12 +217,12 @@ def check_diff_coverage(
     """全件ファイルの日付と、持っている（または DB に反映した）差分の日付から、抜けている差分を調べる。
 
     ``all_date`` の全件ファイルにはその日の更新分まで含まれる（2026-11-30 の全件ファイルで確認）。
-    ``until`` は通常「最新の差分が提供済みの日」。``today`` は提供期間（40 日）の判定に使う（省略時は ``until``）。
+    ``until`` は通常「最新の差分が提供済みの日」。``today`` は提供期間（40 日分）の判定に使う（省略時は ``until``）。
     """
     have = set(diff_dates)
     expected = tuple(diff_provided_dates(all_date, until))
     missing = tuple(d for d in expected if d not in have)
-    oldest = (today or until) - timedelta(days=DIFF_RETENTION_DAYS)
+    oldest = oldest_available_diff(today or until)
     return DiffCoverageResult(
         all_date=all_date,
         until=until,

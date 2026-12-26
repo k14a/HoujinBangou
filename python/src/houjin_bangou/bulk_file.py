@@ -32,7 +32,7 @@ _NOT_BULK = BulkFileErrorReason.NOT_BULK_FILE
 _CORRUPTED = BulkFileErrorReason.CORRUPTED
 
 #: zip の中のデータが壊れているときなどに zipfile が投げる例外（RuntimeError は暗号化された zip）。
-_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
+ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
 
 _XML_NAMES = [x for x, _ in FIELD_NAMES]
 _COLUMN = {x: i + 1 for i, x in enumerate(_XML_NAMES)}
@@ -78,6 +78,30 @@ def check_file_format(path: str | PathLike[str], *, csv_encoding: CsvEncoding | 
         next(source, None)
 
 
+def detect_format(path: str | PathLike[str]) -> CsvEncoding | None:
+    """一括ファイルの形式を、先頭だけを読んで調べる（同じ名前で 3 つの形式があり、名前では分からない）。
+
+    CSV なら文字コード（UTF8 か SHIFT_JIS）、XML なら None。
+    """
+    p = Path(path)
+    if p.suffix.lower() == ".zip":
+        with _open_zip(p) as zf:
+            name = _data_entries(zf, p)[0]
+            if _kind(name) == ".xml":
+                return None
+            try:
+                with zf.open(name) as f:
+                    head = f.read(file_content.HEAD_BYTES)
+            except ZIP_ERRORS as e:
+                raise _broken_entry(f"{p.name} の中の {name}") from e
+    elif _kind(p.name) == ".xml":
+        return None
+    else:
+        head = file_content.read_head(str(p))
+    is_utf8 = looks_like_utf8(head, end_of_stream=len(head) < file_content.HEAD_BYTES)
+    return CsvEncoding.UTF8 if is_utf8 else CsvEncoding.SHIFT_JIS
+
+
 def _read_sources(
     p: Path, encoding: CsvEncoding, on_csv_encoding: EncodingCallback | None
 ) -> Iterator[Iterator[Corporation]]:
@@ -88,7 +112,7 @@ def _read_sources(
                 label = f"{p.name} の中の {name}"
                 try:
                     stream = zf.open(name)
-                except _ZIP_ERRORS as e:
+                except ZIP_ERRORS as e:
                     raise _broken_entry(label) from e
                 with stream:
                     yield _read_stream(stream, name, label, encoding, on_csv_encoding)
@@ -150,7 +174,7 @@ def _read_csv(
 ) -> Iterator[Corporation]:
     try:
         head = stream.read(file_content.HEAD_BYTES)
-    except _ZIP_ERRORS as e:
+    except ZIP_ERRORS as e:
         raise _broken_entry(label) from e
     if enc is CsvEncoding.AUTO:
         is_sjis = not looks_like_utf8(head, end_of_stream=len(head) < file_content.HEAD_BYTES)
@@ -202,7 +226,7 @@ def _read_csv(
         raise not_csv() or BulkFileFormatError(
             f"{label} に {encoding_name} として読めない文字があります{note}。", _CORRUPTED
         ) from e
-    except _ZIP_ERRORS as e:
+    except ZIP_ERRORS as e:
         raise _broken_entry(label) from e
     finally:
         text.detach()
@@ -270,7 +294,7 @@ def read_xml(stream: IO[bytes], *, name: str = "(stream)") -> Iterator[Corporati
                 root.clear()  # 読み終えた要素を捨ててメモリを抑える
     except (ParseError, DefusedXmlException) as e:
         raise xml_error(e, name, file_content.describe(head) if first else file_content.XML) from e
-    except _ZIP_ERRORS as e:
+    except ZIP_ERRORS as e:
         raise _broken_entry(name) from e
 
 

@@ -95,14 +95,21 @@ public class BulkFilesTests : IDisposable {
     [Fact]
     public void Coverage_reports_missing_expired_unneeded_and_unexpected_dates() {
         var have = new[] { D(2026, 11, 27), D(2026, 12, 1), D(2026, 12, 3), D(2026, 12, 5) };
-        var r = DiffCoverage.Check(D(2026, 11, 30), have, D(2026, 12, 4), today: D(2027, 1, 12));
+        var r = DiffCoverage.Check(D(2026, 11, 30), have, D(2026, 12, 4), today: D(2027, 2, 3));
 
         Assert.False(r.IsComplete);
         Assert.Equal([D(2026, 12, 1), D(2026, 12, 2), D(2026, 12, 3), D(2026, 12, 4)], r.ExpectedDates);
         Assert.Equal([D(2026, 12, 2), D(2026, 12, 4)], r.MissingDates);
-        Assert.Equal([D(2026, 12, 2)], r.ExpiredDates); // 2027-01-12 の 40 日前は 2026-12-03
+        Assert.Equal([D(2026, 12, 2)], r.ExpiredDates); // 2027-02-03 から数えて 40 個目の提供日は 2026-12-03
         Assert.Equal([D(2026, 11, 27)], r.UnneededDates);
         Assert.Equal([D(2026, 12, 5)], r.UnexpectedDates); // 土曜日
+    }
+
+    [Fact]
+    public void Oldest_available_diff_counts_provided_dates() {
+        // 2026-12-26（土）のサイトの一覧は 2026-12-25 から 2026-10-29 までの 40 個だった
+        Assert.Equal(D(2026, 10, 29), DiffFileCalendar.GetOldestAvailable(D(2026, 12, 26)));
+        Assert.Equal(D(2026, 10, 29), DiffFileCalendar.GetOldestAvailable(D(2026, 12, 25)));
     }
 
     [Fact]
