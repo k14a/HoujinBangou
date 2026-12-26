@@ -112,6 +112,34 @@ public sealed class BulkFileDownloadTests : IDisposable {
     }
 
     [Fact]
+    public async Task Force_overwrites_existing_files() {
+        this.Put("00_zenkoku_all_20261130.zip", "diff_20261127.zip", "diff_20261224.zip");
+        File.WriteAllBytes(Path.Combine(this._dir, "diff_20261225.zip"), Zip[..90000]); // 壊れたファイル
+        Assert.Equal(CliApp.ExitError, (await this.RunAsync(this._dir)).Code);
+        var (code, _, error) = await this.RunAsync(this._dir, "--force");
+        Assert.True(code == CliApp.ExitOk, error);
+        Assert.Equal(
+            ["sabun", "zenken", "00_zenkoku_all_20261130.zip", "diff_20261201.zip", "diff_20261208.zip", "diff_20261224.zip", "diff_20261225.zip"],
+            this._site.Log);
+        Assert.Equal(Zip, File.ReadAllBytes(Path.Combine(this._dir, "diff_20261225.zip")));
+
+        this._site.Log.Clear();
+        await this.RunAsync(this._dir, "--force", "--all-date", "2026-12-24");
+        Assert.Equal(["sabun", "diff_20261225.zip"], this._site.Log);
+    }
+
+    [Fact]
+    public async Task Force_keeps_existing_file_when_download_fails() {
+        this.Put("diff_20261225.zip");
+        this._site.Body = Zip[..90000];
+        var (code, _, error) = await this.RunAsync(this._dir, "--force", "--all-date", "2026-12-24");
+        Assert.Equal(CliApp.ExitError, code);
+        Assert.Contains("最初からダウンロードし直します", error);
+        Assert.Equal(Zip, File.ReadAllBytes(Path.Combine(this._dir, "diff_20261225.zip")));
+        Assert.Equal(["diff_20261225.zip"], this.Names());
+    }
+
+    [Fact]
     public async Task Older_all_file_is_kept_while_diffs_continue() {
         this.Put("00_zenkoku_all_20261030.zip");
         Assert.Equal(CliApp.ExitOk, (await this.RunAsync(this._dir, "--dry-run")).Code);

@@ -15,6 +15,7 @@ internal static class BulkFileDownloadCommand {
         var format = ParseType(parsed.Get("--type"));
         var allDateOption = CliApp.ParseDate(parsed.Get("--all-date"), "--all-date");
         var noDiff = parsed.Has("--no-diff");
+        var force = parsed.Has("--force");
         var dryRun = parsed.Has("--dry-run");
         var intervalMs = CliApp.ParseInt(parsed.Get("--interval"), "--interval", CliApp.DefaultIntervalMs, min: 0);
         parsed.EnsureAllConsumed();
@@ -30,8 +31,9 @@ internal static class BulkFileDownloadCommand {
             throw new UsageException($"フォルダではなくファイルです: {folder}");
         }
 
-        var files = ReadFolder(folder, format);
-        var allFiles = files.Where(f => f.Kind == BulkFileKind.All && f.Area![..2] == area).ToList();
+        var files = ReadFolder(folder, format, skipBroken: force);
+        // --force では手元のファイルをないものとして選び直す（もう提供されていない差分の判定にだけは使う）
+        var allFiles = files.Where(f => !force && f.Kind == BulkFileKind.All && f.Area![..2] == area).ToList();
         var diffDates = files.Where(f => f.Kind == BulkFileKind.Diff).Select(f => f.Date).ToHashSet();
 
         using var downloader = createDownloader();
@@ -90,7 +92,7 @@ internal static class BulkFileDownloadCommand {
         var complete = true;
         if (!noDiff) {
             var newer = diffLinks.Where(x => x.Date > baseDate).OrderBy(x => x.Date).ToList();
-            var missing = newer.Where(x => !diffDates.Contains(x.Date)).ToList();
+            var missing = newer.Where(x => force || !diffDates.Contains(x.Date)).ToList();
             downloads.AddRange(missing);
             await stdout.WriteLineAsync(
                 newer.Count == 0 ? "差分ファイル: 全件ファイルより新しい差分はまだありません。"
@@ -115,9 +117,9 @@ internal static class BulkFileDownloadCommand {
             await stderr.WriteLineAsync($"ダウンロード中 ({done + 1}/{downloads.Count}): {Describe(link)}");
             string path;
             try {
-                path = await RequestAsync(() => downloader.DownloadAsync(link, folder, ct));
+                path = await RequestAsync(() => downloader.DownloadAsync(link, folder, overwrite: force, ct));
             } catch (Exception ex) when (ex is BulkFileDownloadException or OperationCanceledException) {
-                await stderr.WriteLineAsync($"注意: {downloads.Count} 個のうち {done} 個を保存しました。もう一度実行すると、残りをダウンロードします。");
+                await stderr.WriteLineAsync($"注意: {downloads.Count} 個のうち {done} 個を保存しました。もう一度実行すると、{(force ? "最初からダウンロードし直します" : "残りをダウンロードします")}。");
                 throw;
             }
 
@@ -130,7 +132,7 @@ internal static class BulkFileDownloadCommand {
     }
 
     /// <summary>フォルダの直下にある一括ファイル。別の形式が混ざっていればエラーにする（名前が同じで見分けられないため）。</summary>
-    private static List<BulkFileName> ReadFolder(string folder, BulkFileFormat format) {
+    private static List<BulkFileName> ReadFolder(string folder, BulkFileFormat format, bool skipBroken) {
         var files = new List<BulkFileName>();
         if (!Directory.Exists(folder)) {
             return files;
@@ -143,7 +145,13 @@ internal static class BulkFileDownloadCommand {
                 continue;
             }
 
-            var actual = CorporationFile.DetectFormat(path);
+            BulkFileFormat actual;
+            try {
+                actual = CorporationFile.DetectFormat(path);
+            } catch (CorporationFileFormatException) when (skipBroken) {
+                continue; // 壊れたファイルを取り直せるようにする
+            }
+
             if (actual != format) {
                 throw new UsageException(
                     $"{path} は {FormatName(actual)} です。形式が違っても名前が同じなので、{FormatName(format)} は別のフォルダに置いてください。");

@@ -254,6 +254,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="全件ファイルを置いていない場合に、反映済みの全件の日付（差分だけをダウンロードする）",
     )
     p.add_argument("--no-diff", action="store_true", help="最新の全件ファイルだけをダウンロードする")
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help="手元にあるファイルもダウンロードし直して上書きする（最新の全件と、その後の差分すべて）",
+    )
     p.add_argument("--dry-run", action="store_true", help="何をダウンロードするかの表示だけをする")
     p.add_argument(
         "--interval",

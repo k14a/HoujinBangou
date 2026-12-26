@@ -186,6 +186,38 @@ def test_existing_files_are_not_downloaded_again(site: FakeSite, tmp_path: Path)
     assert site.log == ["sabun", "diff_20261208.zip", "diff_20261225.zip"]
 
 
+def test_force_overwrites_existing_files(site: FakeSite, tmp_path: Path) -> None:
+    put(tmp_path, "00_zenkoku_all_20261130.zip", "diff_20261127.zip", "diff_20261224.zip")
+    (tmp_path / "diff_20261225.zip").write_bytes(ZIP[:90000])  # 壊れたファイル
+    assert site.run(str(tmp_path))[0] == EXIT_ERROR
+    code, _, err = site.run(str(tmp_path), "--force")
+    assert code == EXIT_OK, err
+    assert site.log == [
+        "sabun",
+        "zenken",
+        "00_zenkoku_all_20261130.zip",
+        "diff_20261201.zip",
+        "diff_20261208.zip",
+        "diff_20261224.zip",
+        "diff_20261225.zip",
+    ]
+    assert (tmp_path / "diff_20261225.zip").read_bytes() == ZIP
+
+    site.log.clear()
+    site.run(str(tmp_path), "--force", "--all-date", "2026-12-24")
+    assert site.log == ["sabun", "diff_20261225.zip"]
+
+
+def test_force_keeps_existing_file_when_download_fails(site: FakeSite, tmp_path: Path) -> None:
+    put(tmp_path, "diff_20261225.zip")
+    site.body = ZIP[:90000]
+    code, _, err = site.run(str(tmp_path), "--force", "--all-date", "2026-12-24")
+    assert code == EXIT_ERROR
+    assert "最初からダウンロードし直します" in err
+    assert (tmp_path / "diff_20261225.zip").read_bytes() == ZIP
+    assert names(tmp_path) == ["diff_20261225.zip"]
+
+
 def test_older_all_file_is_kept_while_diffs_continue(site: FakeSite, tmp_path: Path) -> None:
     put(tmp_path, "00_zenkoku_all_20261030.zip")
     code, _, _ = site.run(str(tmp_path), "--dry-run")

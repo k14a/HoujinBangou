@@ -139,10 +139,12 @@ public sealed partial class BulkFileDownloader : IDisposable {
 
     /// <summary>
     /// ファイルを 1 つダウンロードし、国税庁の署名を確かめてから <paramref name="directory"/> に置く。名前はサイトが付けたもの。
-    /// 途中で失敗したときや署名が正しくないときは、ファイルを残さない。同じ名前のファイルがあれば <see cref="IOException"/>。
+    /// 途中で失敗したときや署名が正しくないときは、ファイルを残さない。同じ名前のファイルがあれば <see cref="IOException"/>
+    /// （<paramref name="overwrite"/> が true なら、署名を確かめたあとで置き換える）。
     /// </summary>
     /// <returns>置いたファイルのパス。</returns>
-    public async Task<string> DownloadAsync(BulkFileLink link, string directory, CancellationToken cancellationToken = default) {
+    public async Task<string> DownloadAsync(
+        BulkFileLink link, string directory, bool overwrite = false, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(link);
         ArgumentNullException.ThrowIfNull(directory);
         if (!this._tokens.ContainsKey(link.Kind)) {
@@ -157,7 +159,7 @@ public sealed partial class BulkFileDownloader : IDisposable {
                 cancellationToken).ConfigureAwait(false);
             await VerifySignatureAsync(temp, name, cancellationToken).ConfigureAwait(false);
             var path = Path.Combine(directory, name);
-            File.Move(temp, path, overwrite: false);
+            File.Move(temp, path, overwrite);
             return path;
         } finally {
             File.Delete(temp);

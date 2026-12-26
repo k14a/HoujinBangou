@@ -42,7 +42,7 @@ internal static class CliApp {
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                       [--list <一覧ファイル> [--column <列名>]]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
-          houjin download <フォルダ> [--area <コード>] [--type csv|csv-sjis|xml] [--all-date <YYYY-MM-DD>] [--no-diff] [--dry-run]
+          houjin download <フォルダ> [--area <コード>] [--type csv|csv-sjis|xml] [--all-date <YYYY-MM-DD>] [--no-diff] [--force] [--dry-run]
                                               (足りない全件・差分ファイルを法人番号公表サイトからダウンロードする。ID不要)
           houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify] [--api]
                                               (全件ファイル以降の差分ファイルがそろっているかを調べる。--api のときだけ ID が必要)
@@ -82,6 +82,7 @@ internal static class CliApp {
               --type は形式: csv（Unicode 版、既定）, csv-sjis（Shift_JIS 版）, xml。形式ごとにフォルダを分けてください。
               --all-date は全件ファイルを手元に置いていない場合に、反映済みの全件の日付を指定します（差分だけをダウンロードします）。
               --no-diff は最新の全件ファイルだけ、--dry-run は何をダウンロードするかの表示だけです。
+              --force は手元にあるファイルもダウンロードし直して上書きします（最新の全件と、その後の差分すべて）。
               保存する前に国税庁の PGP 署名を確かめます。差分は提供日の 16 時頃に公開されます。
               差分が足りず最新にできないときは終了コード 1 になります。
 

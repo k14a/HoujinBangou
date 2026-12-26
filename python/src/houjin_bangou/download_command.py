@@ -15,6 +15,7 @@ from typing import TextIO, TypeVar
 from houjin_bangou.bulk_file import CsvEncoding, detect_format
 from houjin_bangou.bulk_files import BulkFileKind, BulkFileName, diff_provided_dates
 from houjin_bangou.downloader import BulkFileDownloader, BulkFileDownloadError, BulkFileFormat, BulkFileLink
+from houjin_bangou.errors import BulkFileFormatError
 
 _EXTENSIONS = (".zip", ".csv", ".xml")
 _TYPES = {
@@ -46,6 +47,7 @@ def run_download(
     folder: str = args.folder
     area: str = args.area
     format = _TYPES[args.type]
+    force: bool = args.force
     interval: float = args.interval / 1000
     if not (len(area) == 2 and area.isascii() and area.isdigit() and (area <= "47" or area == "99")):
         raise DownloadUsageError(
@@ -56,8 +58,9 @@ def run_download(
     if os.path.isfile(folder):
         raise DownloadUsageError(f"フォルダではなくファイルです: {folder}")
 
-    files = _read_folder(folder, format)
-    all_files = [f for f in files if f.kind is BulkFileKind.ALL and (f.area or "")[:2] == area]
+    files = _read_folder(folder, format, skip_broken=force)
+    # --force では手元のファイルをないものとして選び直す（もう提供されていない差分の判定にだけは使う）
+    all_files = [f for f in files if not force and f.kind is BulkFileKind.ALL and (f.area or "")[:2] == area]
     diff_dates = {f.date for f in files if f.kind is BulkFileKind.DIFF}
 
     with create_downloader() as downloader:
@@ -113,7 +116,7 @@ def run_download(
         complete = True
         if not args.no_diff:
             newer = sorted((x for x in diff_links if x.date > base_date), key=lambda x: x.date)
-            missing = [x for x in newer if x.date not in diff_dates]
+            missing = [x for x in newer if force or x.date not in diff_dates]
             downloads.extend(missing)
             if not newer:
                 stdout.write("差分ファイル: 全件ファイルより新しい差分はまだありません。\n")
@@ -136,16 +139,17 @@ def run_download(
             return complete
 
         os.makedirs(folder, exist_ok=True)
+        retry_note = "最初からダウンロードし直します" if force else "残りをダウンロードします"
         done = 0
         for link in downloads:
             stderr.write(f"ダウンロード中 ({done + 1}/{len(downloads)}): {_describe(link)}\n")
             stderr.flush()
             try:
-                path = request(lambda link=link: downloader.download(link, folder))  # type: ignore[misc]
+                path = request(lambda link=link: downloader.download(link, folder, overwrite=force))  # type: ignore[misc]
             except (BulkFileDownloadError, KeyboardInterrupt):
                 stderr.write(
                     f"注意: {len(downloads)} 個のうち {done} 個を保存しました。"
-                    "もう一度実行すると、残りをダウンロードします。\n"
+                    f"もう一度実行すると、{retry_note}。\n"
                 )
                 raise
             done += 1
@@ -157,7 +161,7 @@ def run_download(
     return complete
 
 
-def _read_folder(folder: str, format: BulkFileFormat) -> list[BulkFileName]:
+def _read_folder(folder: str, format: BulkFileFormat, *, skip_broken: bool) -> list[BulkFileName]:
     """フォルダの直下にある一括ファイル。別の形式が混ざっていればエラーにする（名前が同じで見分けられないため）。"""
     if not os.path.isdir(folder):
         return []
@@ -169,7 +173,12 @@ def _read_folder(folder: str, format: BulkFileFormat) -> list[BulkFileName]:
         file = BulkFileName.parse(path)
         if file is None:
             continue
-        actual = _DETECTED[detect_format(path)]
+        try:
+            actual = _DETECTED[detect_format(path)]
+        except BulkFileFormatError:
+            if skip_broken:
+                continue  # 壊れたファイルを取り直せるようにする
+            raise
         if actual is not format:
             raise DownloadUsageError(
                 f"{path} は {_FORMAT_NAMES[actual]} です。形式が違っても名前が同じなので、"

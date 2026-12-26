@@ -199,11 +199,11 @@ class BulkFileDownloader:
         self._tokens[kind] = parse_token(page)
         return parse_links(page, kind, format)
 
-    def download(self, link: BulkFileLink, directory: str | PathLike[str]) -> str:
+    def download(self, link: BulkFileLink, directory: str | PathLike[str], *, overwrite: bool = False) -> str:
         """ファイルを 1 つダウンロードし、国税庁の署名を確かめてから ``directory`` に置いて、そのパスを返す。
 
         名前はサイトが付けたもの。途中で失敗したときや署名が正しくないときは、ファイルを残さない。
-        同じ名前のファイルがあれば FileExistsError。
+        同じ名前のファイルがあれば FileExistsError（``overwrite`` が True なら、署名を確かめたあとで置き換える）。
         """
         if link.kind not in self._tokens:
             self.get_links(link.kind, link.format)
@@ -214,7 +214,7 @@ class BulkFileDownloader:
             name = self._with_retry(lambda: self._save(link, temp))
             _verify_signature(temp, name)
             path = os.path.join(directory, name)
-            if os.path.exists(path):
+            if not overwrite and os.path.exists(path):
                 raise FileExistsError(f"すでにファイルがあります: {path}")
             os.replace(temp, path)
             return path
