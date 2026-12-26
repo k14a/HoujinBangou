@@ -18,7 +18,7 @@ from .test_cli import invoke
 
 @pytest.fixture
 def signed_zip(data: Path) -> Path:
-    """法人番号公表サイトからダウンロードした差分ファイル（Unicode 版 CSV と、その署名 .asc 入り）。"""
+    """架空の法人を、テスト専用の鍵で署名した差分ファイル（Unicode 版 CSV と .asc）。"""
     return data / "bulk/signed/diff_20261208.zip"
 
 
@@ -28,7 +28,8 @@ def extract(signed_zip: Path, tmp_path: Path) -> tuple[Path, Path]:
     return tmp_path / "diff_20261208.csv", tmp_path / "diff_20261208.csv.asc"
 
 
-def test_signed_zip_from_nta_is_valid(signed_zip: Path) -> None:
+@pytest.mark.usefixtures("use_test_key")
+def test_signed_zip_is_valid(signed_zip: Path) -> None:
     (check,) = verify_file_signatures(signed_zip)
     assert check.name == "diff_20261208.csv"
     assert check.status is SignatureStatus.VALID
@@ -36,6 +37,13 @@ def test_signed_zip_from_nta_is_valid(signed_zip: Path) -> None:
     assert check.signed_at.astimezone(UTC).date().isoformat() == "2026-12-08"
 
 
+def test_signature_by_other_key_is_invalid_with_nta_key(signed_zip: Path) -> None:
+    (check,) = verify_file_signatures(signed_zip)
+    assert check.status is SignatureStatus.INVALID
+    assert check.reason == "国税庁の鍵による署名ではありません"
+
+
+@pytest.mark.usefixtures("use_test_key")
 def test_extracted_csv_with_asc_is_valid_and_without_asc_is_missing(signed_zip: Path, tmp_path: Path) -> None:
     csv, asc = extract(signed_zip, tmp_path)
     assert verify_file_signatures(csv)[0].status is SignatureStatus.VALID
@@ -43,6 +51,7 @@ def test_extracted_csv_with_asc_is_valid_and_without_asc_is_missing(signed_zip: 
     assert verify_file_signatures(csv)[0].status is SignatureStatus.MISSING
 
 
+@pytest.mark.usefixtures("use_test_key")
 def test_modified_data_is_invalid(signed_zip: Path, tmp_path: Path) -> None:
     csv, _ = extract(signed_zip, tmp_path)
     data = bytearray(csv.read_bytes())
@@ -55,10 +64,11 @@ def test_modified_data_is_invalid(signed_zip: Path, tmp_path: Path) -> None:
     assert check.reason
 
 
+@pytest.mark.usefixtures("use_test_key")
 def test_modified_data_inside_zip_is_invalid(signed_zip: Path, tmp_path: Path) -> None:
     csv, asc = extract(signed_zip, tmp_path)
     with csv.open("a", encoding="utf-8") as f:
-        f.write("2203,9999999999999\n")
+        f.write("301,9999999999999\n")
     out = tmp_path / "tampered" / "diff_20261208.zip"
     out.parent.mkdir()
     with zipfile.ZipFile(out, "w") as z:
@@ -83,6 +93,7 @@ def test_broken_signature_file_is_invalid(asc: str) -> None:
     assert "署名ファイルを読めません" in check.reason
 
 
+@pytest.mark.usefixtures("use_test_key")
 def test_verifier_reports_invalid_signature_as_problem(signed_zip: Path, tmp_path: Path) -> None:
     csv, _ = extract(signed_zip, tmp_path)
     with csv.open("a", encoding="utf-8") as f:
@@ -96,6 +107,7 @@ def test_verifier_reports_invalid_signature_as_problem(signed_zip: Path, tmp_pat
     assert any("署名が正しくありません" in p for p in v.problems)
 
 
+@pytest.mark.usefixtures("use_test_key")
 def test_cli_check_verify_shows_signature_ok(signed_zip: Path) -> None:
     code, out, _ = invoke(
         [
@@ -112,4 +124,4 @@ def test_cli_check_verify_shows_signature_ok(signed_zip: Path) -> None:
         app_id=None,
     )
     assert code == 0
-    assert "（2,202 行、署名 OK）" in out
+    assert "（300 行、署名 OK）" in out

@@ -169,8 +169,13 @@ class _PublicKey:
 
 @lru_cache(maxsize=1)
 def _public_key() -> _PublicKey:
-    """埋め込んだ公開鍵を読む。フィンガープリントが掲載値と違えばエラー。"""
-    tag, body = next(_read_packets(_dearmor(PUBLIC_KEY_ARMORED)))
+    """埋め込んだ国税庁の公開鍵。"""
+    return _parse_public_key(PUBLIC_KEY_ARMORED, PUBLIC_KEY_FINGERPRINT)
+
+
+def _parse_public_key(armored: str, expected_fingerprint: str | None = None) -> _PublicKey:
+    """公開鍵（v4・RSA）を読む。expected_fingerprint を渡すと、フィンガープリントが違えばエラーにする。"""
+    tag, body = next(_read_packets(_dearmor(armored)))
     if tag != 6 or body[0] != 4 or body[5] != 1:
         raise _FormatError("公開鍵は v4 の RSA 鍵である必要があります。")
     pos = 6
@@ -178,7 +183,7 @@ def _public_key() -> _PublicKey:
     e, pos = _read_mpi(body, pos)
     # フィンガープリント = SHA-1(0x99 || 2 バイトの長さ || 公開鍵パケットの本体)
     fingerprint = hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper()
-    if fingerprint != PUBLIC_KEY_FINGERPRINT:
+    if expected_fingerprint is not None and fingerprint != expected_fingerprint:
         raise RuntimeError(f"埋め込んだ公開鍵のフィンガープリントが掲載値と違います: {fingerprint}")
     return _PublicKey(int.from_bytes(n, "big"), int.from_bytes(e, "big"))
 

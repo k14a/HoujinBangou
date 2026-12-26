@@ -8,11 +8,10 @@ C# 版（`dotnet/`）と Python 版（`python/`）のテスト、および出力
 
 ## 出典
 
-`bulk/` と `api/` には、国税庁が公表している法人の情報が入っています。国税庁法人番号公表サイトの[利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)に従って利用しており、このリポジトリの MIT ライセンスの対象ではありません。
+`bulk/`（`signed/` を除く）と `api/` には、国税庁が公表している法人の情報が入っています。国税庁法人番号公表サイトの[利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)に従って利用しており、このリポジトリの MIT ライセンスの対象ではありません。
 
 - `bulk/saitama_all_*`: 国税庁法人番号公表サイト（国税庁）（<https://www.houjin-bangou.nta.go.jp/download/zenken/>）を加工して作成
 - `bulk/diff_*`: 国税庁法人番号公表サイト（国税庁）（<https://www.houjin-bangou.nta.go.jp/download/sabun/>）を加工して作成
-- `bulk/signed/diff_20261208.zip`: 出典：国税庁法人番号公表サイト（国税庁）（<https://www.houjin-bangou.nta.go.jp/download/sabun/>）。ダウンロードしたまま、変更していない
 - `api/`: 国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、内容は国税庁によって保証されたものではない。`diff_page1_excerpt.xml` は抜粋に加工している
 
 内容は取得した時点のもので、今の登録内容とは違うことがあります。最新の情報は[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)で確認してください。
@@ -31,7 +30,10 @@ C# 版（`dotnet/`）と Python 版（`python/`）のテスト、および出力
 - `diff_sjis_excerpt.csv`: Shift_JIS 版 CSV
 - `diff_xml_excerpt.xml`: XML 版
 
-`signed/diff_20261208.zip` は、同じ日の差分データ（Unicode 版 CSV、2,202 行）の zip です。国税庁の PGP 署名の確認をテストするため、変更せずに置いています。中身を変えると署名が合わなくなります。
+`signed/` は、署名の確認をテストするためのファイルです。国税庁のデータは入っていません。`scripts/make_signed_testdata.py` で作り直せます。
+
+- `diff_20261208.zip`: 差分データの形式（Unicode 版 CSV と `.asc`）に合わせて作った、架空の法人 300 行。テスト専用の鍵で署名しているので、`houjin check --verify` では「国税庁の鍵による署名ではありません」になる
+- `test_key.asc`: その公開鍵。秘密鍵は残していない
 
 ## download/
 

@@ -6,10 +6,13 @@ namespace HoujinBangou.Tests;
 
 /// <summary>一括ファイルのダウンロード。サイトにはアクセスしない。</summary>
 public sealed class BulkFileDownloadTests : IDisposable {
-    private static readonly byte[] Zip = File.ReadAllBytes(TestData.Path("bulk/signed/diff_20261208.zip"));
+    private static readonly byte[] Zip = File.ReadAllBytes(TestData.SignedZip);
+    private static readonly byte[] CutZip = Zip[..(Zip.Length / 2)];
 
     private readonly string _dir = Directory.CreateTempSubdirectory("houjin-test-").FullName;
     private readonly FakeSite _site = new();
+
+    public BulkFileDownloadTests() => TestData.UseTestKey();
 
     public void Dispose() => Directory.Delete(this._dir, recursive: true);
 
@@ -65,7 +68,7 @@ public sealed class BulkFileDownloadTests : IDisposable {
     public async Task Broken_or_unsigned_file_is_not_saved(string kind) {
         this._site.Body = kind switch {
             "empty" => [],
-            "cut" => Zip[..90000],
+            "cut" => CutZip,
             _ => Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(Zip).Replace("diff_20261208.csv.asc", "diff_20261208.csv.txt")),
         };
         using var d = this._site.CreateDownloader();
@@ -114,7 +117,7 @@ public sealed class BulkFileDownloadTests : IDisposable {
     [Fact]
     public async Task Force_overwrites_existing_files() {
         this.Put("00_zenkoku_all_20261130.zip", "diff_20261127.zip", "diff_20261224.zip");
-        File.WriteAllBytes(Path.Combine(this._dir, "diff_20261225.zip"), Zip[..90000]); // 壊れたファイル
+        File.WriteAllBytes(Path.Combine(this._dir, "diff_20261225.zip"), CutZip); // 壊れたファイル
         Assert.Equal(CliApp.ExitError, (await this.RunAsync(this._dir)).Code);
         var (code, _, error) = await this.RunAsync(this._dir, "--force");
         Assert.True(code == CliApp.ExitOk, error);
@@ -131,7 +134,7 @@ public sealed class BulkFileDownloadTests : IDisposable {
     [Fact]
     public async Task Force_keeps_existing_file_when_download_fails() {
         this.Put("diff_20261225.zip");
-        this._site.Body = Zip[..90000];
+        this._site.Body = CutZip;
         var (code, _, error) = await this.RunAsync(this._dir, "--force", "--all-date", "2026-12-24");
         Assert.Equal(CliApp.ExitError, code);
         Assert.Contains("最初からダウンロードし直します", error);

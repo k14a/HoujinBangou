@@ -68,12 +68,12 @@ def test_broken_files_are_reported_as_corrupted(data: Path, tmp_path: Path, bulk
     csv = bulk_csv.read_bytes()
     archive = (data / "bulk/signed/diff_20261208.zip").read_bytes()
     damaged = bytearray(archive)
-    damaged[50_000] ^= 0xFF
+    damaged[len(archive) // 2] ^= 0xFF
     files = {
         "row.csv": csv[:-60],
         "quote.csv": csv[: csv.rindex(b'"')],
         "cut.xml": (data / "bulk/saitama_all_xml_head.xml").read_bytes()[:-200],
-        "cut.zip": archive[:90_000],
+        "cut.zip": archive[: len(archive) // 2],
         "damaged.zip": bytes(damaged),
     }
     for name, content in files.items():
