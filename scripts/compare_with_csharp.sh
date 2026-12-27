@@ -90,6 +90,18 @@ check_list file "$csv" --list "$tmp/broken.json"
 check_list num --list "$tmp/many.csv"
 check_list num --list "$tmp/many.csv" --history
 
+# 会社名の一覧から法人番号を探す（match）
+m="$DATA/match"
+printf '[{"name": "架空工業", "address": "府中市"}, {"name": 1.50}, {"name": null}]' >"$tmp/names.json"
+for f in csv tsv; do
+  check_list match "$m/00_zenkoku_all_20261130.csv" "$m/diff_20261201.csv" --list "$m/list.csv" -f $f
+  check_list match "$m/00_zenkoku_all_20261130.csv" --list "$tmp/names.json" -f $f --max-candidates 1
+done
+check match "$m/00_zenkoku_all_20261130.csv" "$m/diff_20261201.csv" --list "$m/list.csv"
+check_list match "$csv" --list "$tmp/list.csv" -f csv
+check_list match "$csv" --list "$tmp/list.csv" --name-column x
+check_list match "$csv" --list "$csv"
+
 # 形式の違うファイル・途中で切れたファイル。標準エラーの文言も含めて比べる
 b="$tmp/bad"; mkdir "$b"
 : >"$b/empty.csv"; : >"$b/empty.xml"; : >"$b/empty.zip"
@@ -123,12 +135,18 @@ check_list diff --from 2026-10-01 --to 2026-12-01 --all
 check_list diff --from 2026-12-02 --to 2026-12-01
 
 # 雛形（template）。作ったファイルもバイト単位で比べる
+check_template() {
+  local t="$tmp/template.$1"
+  rm -f "$t"
+  $CS template "$t" "${@:2}" >"$tmp/cs" 2>&1; mv "$t" "$t.cs"
+  $PY template "$t" "${@:2}" >"$tmp/py" 2>&1
+  if cmp -s "$tmp/cs" "$tmp/py" && cmp -s "$t.cs" "$t"; then echo "OK    template .$*"; else echo "DIFF  template .$*"; fail=1; fi
+}
 for ext in csv tsv json; do
-  t="$tmp/template.$ext"
-  $CS template "$t" >"$tmp/cs" 2>&1; mv "$t" "$t.cs"
-  $PY template "$t" >"$tmp/py" 2>&1
-  if cmp -s "$tmp/cs" "$tmp/py" && cmp -s "$t.cs" "$t"; then echo "OK    template .$ext"; else echo "DIFF  template .$ext"; fail=1; fi
-  check_list template "$t"
-  check_list file "$csv" --list "$t" -f csv
+  check_template $ext --names
+  check_list match "$m/00_zenkoku_all_20261130.csv" --list "$tmp/template.$ext" -f csv
+  check_template $ext
+  check_list template "$tmp/template.$ext"
+  check_list file "$csv" --list "$tmp/template.$ext" -f csv
 done
 exit $fail

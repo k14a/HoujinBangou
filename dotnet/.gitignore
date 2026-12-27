@@ -484,3 +484,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# 公開していない依存パッケージ（nuget.config を参照）
+!packages/*.nupkg

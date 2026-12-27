@@ -48,6 +48,8 @@ gh release download v0.1.0 -R k14a/HoujinBangou -p '*.whl'
 pip install houjin_bangou-0.1.0-py3-none-any.whl
 ```
 
+依存する [ja-entity-name](https://github.com/k14a/JaEntityName) も PyPI に公開していないため、インストール時に GitHub Releases から取得します。
+
 ## その他の機能
 
 ```python

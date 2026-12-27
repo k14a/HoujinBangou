@@ -10,10 +10,10 @@
     <Description>法人番号システム Web-API の結果を JSON / CSV で出力する CLI (dotnet tool)。</Description>
     <!-- .NET 10 が入っていない環境では、それより新しい版（.NET 11 など）で起動する -->
     <RollForward>Major</RollForward>
-    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../HoujinBangou/HoujinBangou.csproj" />
+    <PackageReference Include="JaEntityName" Version="0.6.0" />
     <InternalsVisibleTo Include="HoujinBangou.Tests" />
   </ItemGroup>
 </Project>

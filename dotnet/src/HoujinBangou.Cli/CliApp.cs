@@ -22,7 +22,7 @@ internal static class CliApp {
 
     private static readonly HashSet<string> Flags =
     [
-        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--api", "--force", "--no-diff", "--dry-run", "-h", "--help", "--version",
+        "--history", "--all", "--bom", "--exclude-closed", "--include-closed", "--exclude-hihyoji", "--latest-only", "--verify", "--api", "--force", "--no-diff", "--dry-run", "--names", "-h", "--help", "--version",
     ];
 
     public const string Usage = """
@@ -31,8 +31,8 @@ internal static class CliApp {
         使い方:
           houjin num <法人番号>... [--history]
           houjin num --list <一覧ファイル> [--column <列名>] [--history]
-          houjin template <雛形.csv|.tsv|.json> [--force]
-                                              (--list に渡す一覧ファイルの雛形を作る。ID不要)
+          houjin template <雛形.csv|.tsv|.json> [--names] [--force]
+                                              (--list に渡す一覧ファイルの雛形を作る。--names は match 用。ID不要)
           houjin diff --from <YYYY-MM-DD> --to <YYYY-MM-DD> [--address <コード>] [--kind <01..04,...>] [--all | --divide <n>]
           houjin name <商号又は名称> [--mode prefix|partial] [--target fuzzy|exact|english]
                       [--address <コード>] [--kind <01..04,...>] [--history] [--exclude-closed]
@@ -42,6 +42,9 @@ internal static class CliApp {
                       [--exclude-closed] [--exclude-hihyoji] [--latest-only] [--encoding auto|utf8|sjis]
                       [--list <一覧ファイル> [--column <列名>]]
                                               (法人番号公表サイトの全件・差分ファイルを読む。ID不要)
+          houjin match <一括ファイル>... --list <会社名の一覧ファイル> [--name-column <列名>] [--address-column <列名>]
+                      [--max-candidates <n>] [--encoding auto|utf8|sjis]
+                                              (会社名と住所の一覧から、一括ファイルを使って法人番号を探す。ID不要)
           houjin download <フォルダ> [--area <コード>] [--type csv|csv-sjis|xml] [--all-date <YYYY-MM-DD>] [--no-diff] [--force] [--dry-run]
                                               (足りない全件・差分ファイルを法人番号公表サイトからダウンロードする。ID不要)
           houjin check <一括ファイルかフォルダ>... [--until <YYYY-MM-DD>] [--all-date <YYYY-MM-DD>] [--today <YYYY-MM-DD>] [--verify] [--api]
@@ -74,6 +77,13 @@ internal static class CliApp {
               まとめて入るため、法人ごとに最新の 1 行だけが欲しいときに使います。
               読む前に形式を確かめ、一括ファイルでなければ何が違うかを表示して止まります。
               CSV の文字コードは自動判定します。Shift_JIS 版は一部の文字が置き換えられているので、Unicode 版を使ってください。
+
+        match: 会社名の一覧ファイル（.csv / .tsv / .json）の会社ごとに、決定・要確認・該当なしのどれかと、候補の法人を出力します。
+              会社名の列は name・会社名・取引先名 など、住所の列は address・住所・所在地 などを自動で使います。
+              住所はなくても構いませんが、市区町村まで書かれていないと「決定」にはなりません。
+              「(株)」と「株式会社」、全角と半角、新字体と旧字体などの違いはそろえて比べます。
+              全件のあとの差分ファイルも並べて指定すると、最新の会社名と所在地で探します。
+              --max-candidates は 1 社について出力する候補の上限です（既定: 10）。
 
         download: フォルダの中を見て、最新にするのに足りないファイルだけをダウンロードします。繰り返し実行できます。
               全件ファイルがなければ最新の全件と、その後の差分すべて。あれば足りない差分だけです。
@@ -162,6 +172,10 @@ internal static class CliApp {
 
             if (command == "template") {
                 return await ListTemplate.RunAsync(parsed, stdout, cancellationToken);
+            }
+
+            if (command == "match") {
+                return await MatchCommand.RunAsync(parsed, stdout, stderr, cancellationToken);
             }
 
             var format = ParseFormat(parsed.Get("-f", "--format"));
@@ -294,28 +308,21 @@ internal static class CliApp {
             return column is null ? null : throw new UsageException("--column は --list と一緒に指定してください。");
         }
 
-        if (outputPath is not null && Path.GetFullPath(outputPath) == Path.GetFullPath(path)) {
-            throw new UsageException("--output に --list と同じファイルは指定できません。");
-        }
-
+        EnsureOutputIsNotList(outputPath, path);
         var list = await NumberList.ReadAsync(path, column, ct);
         await list.WriteNotesAsync(stderr);
         return list.Numbers.Count > 0 ? list : throw new UsageException($"取得できる法人番号がありません: {path}");
     }
 
+    internal static void EnsureOutputIsNotList(string? outputPath, string listPath) {
+        if (outputPath is not null && Path.GetFullPath(outputPath) == Path.GetFullPath(listPath)) {
+            throw new UsageException("--output に --list と同じファイルは指定できません。");
+        }
+    }
+
     private static IAsyncEnumerable<Corporation> BuildFile(
         ParsedArgs parsed, NumberList? list, HashSet<string> found, TextWriter stderr, CancellationToken ct) {
-        var paths = parsed.Positionals.ToList();
-        if (paths.Count == 0) {
-            throw new UsageException("一括ファイル（.zip / .csv / .xml）を指定してください。");
-        }
-
-        foreach (var p in paths) {
-            if (!File.Exists(p)) {
-                throw new UsageException($"ファイルが見つかりません: {p}");
-            }
-        }
-
+        var paths = BulkFilePaths(parsed);
         var address = parsed.Get("--address");
         if (address is not null && !(address.Length is 2 or 5 && address.All(char.IsAsciiDigit))) {
             throw new UsageException($"--address は 2 桁か 5 桁の数字で指定してください: {address}");
@@ -330,22 +337,8 @@ internal static class CliApp {
         var excludeClosed = parsed.Has("--exclude-closed");
         var excludeHihyoji = parsed.Has("--exclude-hihyoji");
         var latestOnly = parsed.Has("--latest-only");
-        var encoding = parsed.Get("--encoding")?.ToLowerInvariant() switch {
-            null or "auto" => CsvFileEncoding.Auto,
-            "utf8" or "utf-8" => CsvFileEncoding.Utf8,
-            "sjis" or "shift_jis" or "cp932" => CsvFileEncoding.ShiftJis,
-            var v => throw new UsageException($"--encoding は auto, utf8, sjis のいずれかを指定してください: {v}"),
-        };
+        var options = BulkFileOptions(parsed, stderr);
         parsed.EnsureAllConsumed();
-
-        var options = new CorporationFileOptions {
-            CsvEncoding = encoding,
-            CsvEncodingResolved = (file, isShiftJis) => {
-                if (isShiftJis) {
-                    stderr.WriteLine($"注意: {file} は Shift_JIS 版として読みます。JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。");
-                }
-            },
-        };
 
         var wanted = list?.Numbers.ToHashSet(StringComparer.Ordinal);
 
@@ -377,7 +370,38 @@ internal static class CliApp {
         return ReadFiles(paths, options, Match, ct);
     }
 
-    private static async IAsyncEnumerable<Corporation> ReadFiles(
+    internal static List<string> BulkFilePaths(ParsedArgs parsed) {
+        if (parsed.Positionals.Count == 0) {
+            throw new UsageException("一括ファイル（.zip / .csv / .xml）を指定してください。");
+        }
+
+        foreach (var p in parsed.Positionals) {
+            if (!File.Exists(p)) {
+                throw new UsageException($"ファイルが見つかりません: {p}");
+            }
+        }
+
+        return [.. parsed.Positionals];
+    }
+
+    internal static CorporationFileOptions BulkFileOptions(ParsedArgs parsed, TextWriter stderr) {
+        var encoding = parsed.Get("--encoding")?.ToLowerInvariant() switch {
+            null or "auto" => CsvFileEncoding.Auto,
+            "utf8" or "utf-8" => CsvFileEncoding.Utf8,
+            "sjis" or "shift_jis" or "cp932" => CsvFileEncoding.ShiftJis,
+            var v => throw new UsageException($"--encoding は auto, utf8, sjis のいずれかを指定してください: {v}"),
+        };
+        return new CorporationFileOptions {
+            CsvEncoding = encoding,
+            CsvEncodingResolved = (file, isShiftJis) => {
+                if (isShiftJis) {
+                    stderr.WriteLine($"注意: {file} は Shift_JIS 版として読みます。JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。");
+                }
+            },
+        };
+    }
+
+    internal static async IAsyncEnumerable<Corporation> ReadFiles(
         List<string> paths, CorporationFileOptions options, Func<Corporation, bool> match,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
         // 取り違えは、大きなファイルを読み終える前に知らせる（それぞれ最初の 1 件だけを読む）
@@ -573,7 +597,7 @@ internal static class CliApp {
         };
     }
 
-    private static OutputFormat ParseFormat(string? s) => s?.ToLowerInvariant() switch {
+    internal static OutputFormat ParseFormat(string? s) => s?.ToLowerInvariant() switch {
         null or "json" => OutputFormat.Json,
         "csv" => OutputFormat.Csv,
         "tsv" => OutputFormat.Tsv,
@@ -639,7 +663,7 @@ internal static class CliApp {
         }
     }
 
-    private static TextWriter OpenWriter(string? path, TextWriter stdout, bool bom) {
+    internal static TextWriter OpenWriter(string? path, TextWriter stdout, bool bom) {
         if (path is null) {
             if (bom) {
                 stdout.Write('﻿');

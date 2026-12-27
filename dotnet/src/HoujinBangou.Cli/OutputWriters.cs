@@ -46,7 +46,7 @@ internal static class OutputWriters {
         ("hihyoji", c => Flag(c.Hihyoji)),
     ];
 
-    private static readonly JsonSerializerOptions JsonOptions = new() {
+    internal static readonly JsonSerializerOptions JsonOptions = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         // 日本語をエスケープせずに出力する
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
@@ -77,7 +77,7 @@ internal static class OutputWriters {
         await writer.WriteAsync(first ? "]\n" : "\n]\n");
     }
 
-    private static string Indent(string json)
+    internal static string Indent(string json)
         => "  " + json.Replace("\n", "\n  ", StringComparison.Ordinal);
 
     private static async Task WriteDelimitedAsync(IAsyncEnumerable<Corporation> items, char delimiter, TextWriter writer, CancellationToken ct) {
@@ -111,5 +111,5 @@ internal static class OutputWriters {
 
     private static string Flag(bool b) => b ? "1" : "0";
 
-    private static string? Date(DateOnly? d) => d?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    internal static string? Date(DateOnly? d) => d?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
