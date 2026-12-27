@@ -25,7 +25,7 @@ internal sealed class ParsedArgs {
             var name = a;
             string? value = null;
             var eq = a.IndexOf('=');
-            if (a.StartsWith("--") && eq > 0) {
+            if (a.StartsWith("--", StringComparison.Ordinal) && eq > 0) {
                 name = a[..eq];
                 value = a[(eq + 1)..];
             } else if (!flags.Contains(name)) {

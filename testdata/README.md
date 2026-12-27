@@ -48,3 +48,11 @@ C# 版（`dotnet/`）と Python 版（`python/`）のテスト、および出力
 - `num_not_found.xml`: 該当のない法人番号を指定した応答（0 件）
 - `diff_page1_excerpt.xml`: `/diff`（2026-12-08、2 分割の 1 番目）のうち 1 法人の履歴 3 件の抜粋（ヘッダーの件数は元のまま）
 - `error_400_multiple.csv`: 条件に誤りが 3 つあるときのエラー応答（HTTP 400）
+
+## match/
+
+`match/` は、`houjin match` のテスト用に手で作ったデータです。法人・住所・法人番号はすべて架空です。
+
+- `00_zenkoku_all_20261130.csv`・`diff_20261201.csv`: 一括ファイルと同じ形式の全件と差分
+- `list.csv`: 会社名と住所の一覧
+- `expected.csv`: 上の 3 つを渡したときの出力（`-f csv`）

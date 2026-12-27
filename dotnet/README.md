@@ -80,6 +80,8 @@ dotnet nuget add source "$PWD/houjin-packages" --name houjin-packages
 dotnet add package HoujinBangou
 ```
 
+CLI を Linux で使うときは ICU（Debian / Ubuntu では `libicu`）が必要です。macOS と Windows では何も要りません。
+
 ## 開発
 
 .NET 10 SDK が必要です（`global.json` で 10.0 系を指定）。CI では .NET 10 向けのビルドを .NET 11 でもテストします。手元で同じことをするには、.NET 11 のランタイムを入れて `dotnet test -e DOTNET_ROLL_FORWARD=LatestMajor` を実行します。
@@ -89,6 +91,8 @@ dotnet add package HoujinBangou
 dotnet build
 dotnet test
 ```
+
+CLI が使う [JaEntityName](https://github.com/k14a/JaEntityName) は NuGet に公開していないため、Releases の `.nupkg` を `packages/` に入れてあります（`nuget.config` で指定）。
 
 テストはリポジトリ直下の `testdata/`（手作りのサンプル XML と保存した実際の応答）と、差し替えた `HttpMessageHandler` で行い、実際の API にはアクセスしません。
 

@@ -37,9 +37,11 @@ from houjin_bangou.errors import (
     HoujinBangouApiError,
     HoujinBangouFormatError,
 )
+from houjin_bangou.list_file import ListFileUsageError
 from houjin_bangou.list_template import TemplateUsageError, write_template
+from houjin_bangou.match_command import run_match
 from houjin_bangou.models import FIELD_NAMES, Corporation, CorporationsResponse
-from houjin_bangou.number_list import NumberList, NumberListUsageError
+from houjin_bangou.number_list import NumberList
 from houjin_bangou.queries import DiffQuery, NameQuery, NameSearchMode, NameSearchTarget
 from houjin_bangou.xml_parser import parse_response
 
@@ -170,11 +172,24 @@ def _address(text: str) -> str:
     return text
 
 
+_ENCODINGS = ["auto", "utf8", "utf-8", "sjis", "shift_jis", "cp932"]
+
+_MATCH_DESCRIPTION = (
+    "会社名の一覧の会社ごとに、決定・要確認・該当なしのどれかと、候補の法人を出力します。"
+    "住所が市区町村まで書かれていないと「決定」にはなりません。"
+    "全件のあとの差分ファイルも並べて指定すると、最新の会社名と所在地で探します。"
+)
+
+
+def _add_output_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("-f", "--format", choices=["json", "csv", "tsv"], default="json", help="出力形式（既定: json）")
+    p.add_argument("-o", "--output", metavar="PATH", help="ファイルに出力（既定: 標準出力。UTF-8）")
+    p.add_argument("--bom", action="store_true", help="UTF-8 の BOM を付ける（Excel で CSV を開く場合など）")
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = _Parser(add_help=False)
-    common.add_argument("-f", "--format", choices=["json", "csv", "tsv"], default="json", help="出力形式（既定: json）")
-    common.add_argument("-o", "--output", metavar="PATH", help="ファイルに出力（既定: 標準出力。UTF-8）")
-    common.add_argument("--bom", action="store_true", help="UTF-8 の BOM を付ける（Excel で CSV を開く場合など）")
+    _add_output_arguments(common)
     common.add_argument(
         "--interval",
         type=_non_negative,
@@ -209,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("template", help="--list に渡す一覧ファイルの雛形を作る（ID 不要）")
     p.add_argument("path", metavar="雛形.csv|.tsv|.json")
+    p.add_argument("--names", action="store_true", help="会社名の一覧（match 用）の雛形を作る")
     p.add_argument("--force", action="store_true", help="既存のファイルを上書きする")
 
     p = sub.add_parser("diff", parents=[common, paging], help="取得期間を指定して取得する")
@@ -232,6 +248,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("convert", parents=[common], help="保存した応答 XML を変換する（API を呼ばない）")
     p.add_argument("file", metavar="応答XMLファイル")
+
+    p = sub.add_parser(
+        "match",
+        help="会社名と住所の一覧から、一括ファイルを使って法人番号を探す（ID 不要）",
+        description=_MATCH_DESCRIPTION,
+    )
+    p.add_argument("files", nargs="+", metavar="一括ファイル")
+    p.add_argument("--list", required=True, metavar="PATH", help="会社名の一覧ファイル（.csv / .tsv / .json）")
+    p.add_argument(
+        "--name-column", metavar="列名", help="会社名の列名（省略すると name・会社名・取引先名 などを自動で使う）"
+    )
+    p.add_argument(
+        "--address-column", metavar="列名", help="住所の列名（省略すると address・住所・所在地 などを自動で使う）"
+    )
+    p.add_argument(
+        "--max-candidates", type=_positive, default=10, metavar="N", help="1 社について出力する候補の上限（既定: 10）"
+    )
+    p.add_argument("--encoding", choices=_ENCODINGS, default="auto")
+    _add_output_arguments(p)
 
     p = sub.add_parser("download", help="足りない全件・差分ファイルを法人番号公表サイトからダウンロードする（ID 不要）")
     p.add_argument("folder", metavar="フォルダ", help="ダウンロードしたファイルを置くフォルダ")
@@ -303,11 +338,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="過去情報（latest=0）の行を除く。差分ファイルで法人ごとに最新の 1 行だけが欲しいときに使う",
     )
-    p.add_argument("--encoding", choices=["auto", "utf8", "utf-8", "sjis", "shift_jis", "cp932"], default="auto")
+    p.add_argument("--encoding", choices=_ENCODINGS, default="auto")
     return parser
 
 
 # ---- コマンド ----
+
+
+def _ensure_output_is_not_list(args: argparse.Namespace) -> None:
+    if args.output is not None and os.path.abspath(args.output) == os.path.abspath(args.list):
+        raise UsageError("--output に --list と同じファイルは指定できません。")
 
 
 def _read_list(args: argparse.Namespace, stderr: TextIO) -> NumberList | None:
@@ -315,11 +355,10 @@ def _read_list(args: argparse.Namespace, stderr: TextIO) -> NumberList | None:
         if args.column is not None:
             raise UsageError("--column は --list と一緒に指定してください。")
         return None
-    if args.output is not None and os.path.abspath(args.output) == os.path.abspath(args.list):
-        raise UsageError("--output に --list と同じファイルは指定できません。")
+    _ensure_output_is_not_list(args)
     try:
         numbers = NumberList.read(args.list, args.column)
-    except NumberListUsageError as e:
+    except ListFileUsageError as e:
         raise UsageError(str(e)) from None
     numbers.write_notes(stderr)
     if not numbers.numbers:
@@ -461,23 +500,13 @@ def _convert(args: argparse.Namespace, warnings: list[str]) -> Iterator[Corporat
 def _file(
     args: argparse.Namespace, number_list: NumberList | None, found: set[str], stderr: TextIO
 ) -> Iterator[Corporation]:
-    for path in args.files:
-        if not Path(path).is_file():
-            raise UsageError(f"ファイルが見つかりません: {path}")
+    _ensure_files_exist(args.files)
     if args.name == "":
         raise UsageError("--name に空文字は指定できません。")
-    encoding = {"utf-8": "utf8", "shift_jis": "sjis", "cp932": "sjis"}.get(args.encoding, args.encoding)
     address: str | None = args.address
     kinds: list[CorporationCategory] | None = args.kind
     name: str | None = args.name
     wanted = None if number_list is None else frozenset(number_list.numbers)
-
-    def on_encoding(file: str, is_sjis: bool) -> None:
-        if is_sjis:
-            stderr.write(
-                f"注意: {file} は Shift_JIS 版として読みます。"
-                "JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。\n"
-            )
 
     def match(c: Corporation) -> bool:
         if wanted is not None:
@@ -498,16 +527,30 @@ def _file(
             return False
         return not (args.latest_only and not c.latest)
 
-    def items() -> Iterator[Corporation]:
-        # 取り違えは、大きなファイルを読み終える前に知らせる（それぞれ最初の 1 件だけを読む）
-        for path in args.files:
-            check_file_format(path, csv_encoding=CsvEncoding(encoding))
-        for path in args.files:
-            for c in read_file(path, csv_encoding=CsvEncoding(encoding), on_csv_encoding=on_encoding):
-                if match(c):
-                    yield c
+    return filter(match, _read_files(args.files, args.encoding, stderr))
 
-    return items()
+
+def _ensure_files_exist(paths: list[str]) -> None:
+    for path in paths:
+        if not Path(path).is_file():
+            raise UsageError(f"ファイルが見つかりません: {path}")
+
+
+def _read_files(paths: list[str], encoding: str, stderr: TextIO) -> Iterator[Corporation]:
+    csv_encoding = CsvEncoding({"utf-8": "utf8", "shift_jis": "sjis", "cp932": "sjis"}.get(encoding, encoding))
+
+    def on_encoding(file: str, is_sjis: bool) -> None:
+        if is_sjis:
+            stderr.write(
+                f"注意: {file} は Shift_JIS 版として読みます。"
+                "JIS 第一・第二水準にない文字は置き換えられています（Unicode 版を推奨）。\n"
+            )
+
+    # 取り違えは、大きなファイルを読み終える前に知らせる（それぞれ最初の 1 件だけを読む）
+    for path in paths:
+        check_file_format(path, csv_encoding=csv_encoding)
+    for path in paths:
+        yield from read_file(path, csv_encoding=csv_encoding, on_csv_encoding=on_encoding)
 
 
 # ---- 出力 ----
@@ -575,8 +618,19 @@ def run(
 
         if args.command == "template":
             try:
-                write_template(args.path, args.force, stdout)
+                write_template(args.path, args.names, args.force, stdout)
             except TemplateUsageError as e:
+                raise UsageError(str(e)) from None
+            return EXIT_OK
+
+        if args.command == "match":
+            _ensure_files_exist(args.files)
+            _ensure_output_is_not_list(args)
+            try:
+                run_match(
+                    args, lambda paths: _read_files(paths, args.encoding, stderr), _open_output(args, stdout), stderr
+                )
+            except ListFileUsageError as e:
                 raise UsageError(str(e)) from None
             return EXIT_OK
 
@@ -708,17 +762,28 @@ def _write(items: Iterator[Corporation], args: argparse.Namespace, stdout: TextI
         else:
             write_csv(items, out, "\t" if args.format == "tsv" else ",")
 
-    if args.output is None:
+    with _open_output(args, stdout)() as out:
+        writer(items, out)
+
+
+def _open_output(args: argparse.Namespace, stdout: TextIO) -> Callable[[], contextlib.AbstractContextManager[IO[str]]]:
+    """出力先を開く関数を返す。書き始めるときに呼ぶ（開いた時点で既存のファイルは空になる）。"""
+
+    @contextlib.contextmanager
+    def open_output() -> Iterator[IO[str]]:
+        if args.output is not None:
+            # newline="" で書き、CSV の CRLF をそのまま残す
+            with open(args.output, "w", encoding="utf-8-sig" if args.bom else "utf-8", newline="") as f:
+                yield f
+            return
         if args.bom:
-            stdout.write("﻿")
+            stdout.write("\ufeff")
         try:
-            writer(items, stdout)
+            yield stdout
         finally:
             stdout.flush()  # 途中で失敗したときも、エラーより先に出力する
-        return
-    # newline="" で書き、CSV の CRLF をそのまま残す
-    with open(args.output, "w", encoding="utf-8-sig" if args.bom else "utf-8", newline="") as f:
-        writer(items, f)
+
+    return open_output
 
 
 def main(argv: Sequence[str] | None = None) -> int:
