@@ -4,6 +4,18 @@
 
 リポジトリを 1 つにまとめる（2026-12-25）前の項目では、C# 版のパスは今の `dotnet/` の下、テストデータは今の `testdata/` を指す。
 
+## TODO: JaEntityName を nuget.org から参照する（2026-12-29）
+
+### 背景
+
+- JaEntityName 0.7.0 が nuget.org に公開されたので、リポジトリに入れていた 0.6.0 の `.nupkg` は要らなくなった。
+
+### 対応内容
+
+- [x] C# 版の `dotnet/packages/` と `dotnet/nuget.config` を削除し、`JaEntityName` 0.7.0 を通常の NuGet 参照にする（2026-12-29）
+  - 0.7.0 の比較用キーは 0.6.0 と同じなので、`houjin match` の結果は変わらない
+  - Python 版の `ja-entity-name` は PyPI に公開していないので、GitHub Releases の 0.6.0 を参照したままにする
+
 ## TODO: 会社名の一覧から法人番号を探す（2026-12-27）
 
 ### 背景

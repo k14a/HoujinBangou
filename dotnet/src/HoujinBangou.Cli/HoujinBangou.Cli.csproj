@@ -13,7 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../HoujinBangou/HoujinBangou.csproj" />
-    <PackageReference Include="JaEntityName" Version="0.6.0" />
+    <PackageReference Include="JaEntityName" Version="0.7.0" />
     <InternalsVisibleTo Include="HoujinBangou.Tests" />
   </ItemGroup>
 </Project>
