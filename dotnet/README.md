@@ -92,8 +92,6 @@ dotnet build
 dotnet test
 ```
 
-CLI が使う [JaEntityName](https://github.com/k14a/JaEntityName) は NuGet に公開していないため、Releases の `.nupkg` を `packages/` に入れてあります（`nuget.config` で指定）。
-
 テストはリポジトリ直下の `testdata/`（手作りのサンプル XML と保存した実際の応答）と、差し替えた `HttpMessageHandler` で行い、実際の API にはアクセスしません。
 
 ## 出典・利用規約
