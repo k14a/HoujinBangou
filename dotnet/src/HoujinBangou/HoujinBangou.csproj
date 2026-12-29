@@ -3,9 +3,14 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>HoujinBangou</RootNamespace>
     <PackageId>HoujinBangou</PackageId>
-    <Description>国税庁 法人番号システム Web-API (Ver.4) の .NET クライアント / .NET client for the Japanese Corporate Number (Houjin Bangou) Web-API.</Description>
+    <Description>国税庁 法人番号システム Web-API (Ver.4) と一括ダウンロードファイルを扱う .NET ライブラリ（非公式） / Unofficial .NET client for the Japanese Corporate Number (Houjin Bangou) Web-API and bulk download files.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- SourceLink（SDK に同梱）でソースの場所を埋め込み、シンボルは .snupkg に分ける -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />

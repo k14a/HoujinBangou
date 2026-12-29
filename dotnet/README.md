@@ -66,19 +66,15 @@ await foreach (var c in CorporationFile.ReadAsync("11_saitama_all_20261130.zip")
 
 ## インストール
 
-NuGet には公開していません。[Releases](https://github.com/k14a/HoujinBangou/releases) から `.nupkg` をダウンロードして、そのフォルダを指定します。
-[GitHub CLI](https://cli.github.com/) を使う場合は、次のようにします。
-
 ```sh
-gh release download v0.1.0 -R k14a/HoujinBangou -p '*.nupkg' -D houjin-packages
+# ライブラリ（使いたいプロジェクトのフォルダで）
+dotnet add package HoujinBangou
 
 # CLI（コマンド houjin）。.NET 10 か、それより新しいランタイムで動く
-dotnet tool install --global HoujinBangou.Cli --source ./houjin-packages
-
-# ライブラリ（使いたいプロジェクトのフォルダで）
-dotnet nuget add source "$PWD/houjin-packages" --name houjin-packages
-dotnet add package HoujinBangou
+dotnet tool install --global HoujinBangou.Cli
 ```
+
+どちらも nuget.org にあります（[HoujinBangou](https://www.nuget.org/packages/HoujinBangou)、[HoujinBangou.Cli](https://www.nuget.org/packages/HoujinBangou.Cli)）。
 
 CLI を Linux で使うときは ICU（Debian / Ubuntu では `libicu`）が必要です。macOS と Windows では何も要りません。
 
@@ -99,6 +95,10 @@ dotnet test
 このライブラリを使ってサービスを公開する場合は、[Web-API 利用規約](https://www.houjin-bangou.nta.go.jp/documents/k-web-api-tetuduki.pdf) 第6条により、次の趣旨の文言をサービス内に表示する必要があります（`HoujinBangouClient.Attribution` に定数があります）。
 
 > このサービスは、国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、サービスの内容は国税庁によって保証されたものではない
+
+一括ファイルのデータを公開・加工して使う場合は、[サイトの利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)により、出典の記載が必要です。加工したときは、そのことも書きます。
+
+> 国税庁法人番号公表サイト（国税庁）（ダウンロードしたページの URL）を加工して作成
 
 ## ライセンス
 

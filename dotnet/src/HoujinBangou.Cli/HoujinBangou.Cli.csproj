@@ -7,11 +7,13 @@
     <PackageId>HoujinBangou.Cli</PackageId>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>houjin</ToolCommandName>
-    <Description>法人番号システム Web-API の結果を JSON / CSV で出力する CLI (dotnet tool)。</Description>
+    <Description>国税庁 法人番号システム Web-API と一括ダウンロードファイルから法人の情報を取り出し、JSON / CSV / TSV で出力するコマンド houjin（非公式） / Unofficial CLI for the Japanese Corporate Number (Houjin Bangou) Web-API and bulk download files.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- .NET 10 が入っていない環境では、それより新しい版（.NET 11 など）で起動する -->
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <ProjectReference Include="../HoujinBangou/HoujinBangou.csproj" />
     <PackageReference Include="JaEntityName" Version="0.7.0" />
     <InternalsVisibleTo Include="HoujinBangou.Tests" />
