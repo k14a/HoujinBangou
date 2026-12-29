@@ -44,8 +44,8 @@ PyPI には公開していません。[Releases](https://github.com/k14a/HoujinB
 [GitHub CLI](https://cli.github.com/) を使う場合は、次のようにします。
 
 ```sh
-gh release download v0.1.0 -R k14a/HoujinBangou -p '*.whl'
-pip install houjin_bangou-0.1.0-py3-none-any.whl
+gh release download v0.2.0 -R k14a/HoujinBangou -p '*.whl'
+pip install houjin_bangou-0.2.0-py3-none-any.whl
 ```
 
 依存する [ja-entity-name](https://github.com/k14a/JaEntityName) も PyPI に公開していないため、インストール時に GitHub Releases から取得します。
@@ -110,6 +110,10 @@ mypy
 このライブラリを使ってサービスを公開する場合は、[Web-API 利用規約](https://www.houjin-bangou.nta.go.jp/documents/k-web-api-tetuduki.pdf) 第6条により、次の文言をサービス内に表示する必要があります（`houjin_bangou.ATTRIBUTION` に定数があります）。
 
 > このサービスは、国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、サービスの内容は国税庁によって保証されたものではない
+
+一括ファイルのデータを公開・加工して使う場合は、[サイトの利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)により、出典の記載が必要です。加工したときは、そのことも書きます。
+
+> 国税庁法人番号公表サイト（国税庁）（ダウンロードしたページの URL）を加工して作成
 
 ## ライセンス
 

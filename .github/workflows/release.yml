@@ -1,25 +1,78 @@
 name: Release
 
-# v0.1.0 のようなタグを付けると、CI と同じ確認をしてから、両版のパッケージを GitHub Releases に置く
+# develop に v0.2.0 のようなタグを付けて push すると、CI と同じ確認をしてから、C# 版（ライブラリと CLI）を nuget.org に公開し、
+# 両版のパッケージを GitHub Releases に置く。Python 版は PyPI には公開しない。
+# 認証は Trusted Publishing（GitHub の OIDC トークンを短時間だけ有効な API キーに交換する）を使うため、API キーは保存しない。
+# 事前準備:
+#   - nuget.org の Trusted Publishing に、所有者 k14a.net（Organization）・リポジトリ k14a/HoujinBangou・
+#     ワークフロー release.yml・環境 nuget を登録する
+#   - GitHub のリポジトリに環境 nuget を作り、変数 NUGET_USER に、k14a.net のメンバーである個人の
+#     nuget.org ユーザー名（プロフィール名。Organization 名やメールアドレスではない）を設定する
 on:
   push:
     tags: ["v*"]
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # nuget.org に公開した版は取り消せないため、確認はすべて公開する前に済ませる
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # タグと両版のバージョンが違うか、CHANGELOG に内容がなければ、ここで止まる
+      - run: python3 scripts/release_notes.py "$GITHUB_REF_NAME"
+      - name: Check tag is on develop
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/develop; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on develop"
+            exit 1
+          fi
+
+  publish:
+    needs: [ci, verify]
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write # Trusted Publishing で OIDC トークンを取得するために必要
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      # 同じフォルダにある .snupkg（シンボル）も一緒に公開される。
+      # 途中で失敗したときに再実行できるよう、公開済みのものは飛ばす
+      - name: Push to nuget.org
+        run: >
+          dotnet nuget push "dist/*.nupkg"
+          --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate
+
   release:
-    needs: ci
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # GitHub Release を作るために必要
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-      # タグと両版のバージョンが違えば、ここで止まる
       - run: python3 scripts/release_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
       - uses: actions/download-artifact@v4
         with:

@@ -8,7 +8,7 @@ Client libraries (.NET / Python) and CLI for the Japan National Tax Agency Corpo
 | | C# 版 | Python 版 |
 | --- | --- | --- |
 | 使い方（ライブラリ） | [dotnet/README.md](dotnet/README.md) | [python/README.md](python/README.md) |
-| パッケージ名（未公開） | `HoujinBangou`、CLI は `HoujinBangou.Cli` | `houjin-bangou` |
+| パッケージ名 | [`HoujinBangou`](https://www.nuget.org/packages/HoujinBangou)、CLI は [`HoujinBangou.Cli`](https://www.nuget.org/packages/HoujinBangou.Cli) | `houjin-bangou`（PyPI には未公開） |
 | 対象 | .NET 10 以降 | Python 3.11 以降 |
 
 - 3 つの機能すべてに対応: 法人番号指定 (`/num`)、取得期間指定 (`/diff`)、法人名指定 (`/name`)
@@ -34,7 +34,7 @@ export HOUJIN_BANGOU_APP_ID=xxxxxxxxxxxxx
 
 ## CLI の使い方
 
-パッケージは [Releases](https://github.com/k14a/HoujinBangou/releases) にあります。C# 版と Python 版のどちらを入れても、コマンド名（`houjin`）・オプション・出力は同じです。入れ方は [dotnet/README.md](dotnet/README.md) と [python/README.md](python/README.md) を見てください。
+C# 版は nuget.org から、Python 版は [Releases](https://github.com/k14a/HoujinBangou/releases) から入れられます。C# 版と Python 版のどちらを入れても、コマンド名（`houjin`）・オプション・出力は同じです。入れ方は [dotnet/README.md](dotnet/README.md) と [python/README.md](python/README.md) を見てください。
 
 ```sh
 houjin num 7000012050002 5111101000006            # JSON で出力
@@ -237,17 +237,19 @@ CSV / TSV とメッセージはバイト単位、JSON は内容で比べます�
 
 ### リリース
 
-バージョンは両版共通で、タグも `v0.1.0` のように 1 つです。変更内容は [CHANGELOG.md](CHANGELOG.md) にまとめます。
+バージョンは両版共通で、タグも `v0.2.0` のように 1 つです。変更内容は [CHANGELOG.md](CHANGELOG.md) にまとめます。
 
 1. `dotnet/Directory.Build.props` の `Version` と `python/src/houjin_bangou/__init__.py` の `__version__` を同じ番号にし、CHANGELOG.md に `## 番号` の見出しで変更内容を書いて、`develop` にマージする（そろっていなければ CI が失敗する）
 2. `develop` の最新のコミットにタグを付けて push する
 
    ```sh
    git switch develop && git pull
-   git tag v0.1.0 && git push origin v0.1.0
+   git tag v0.2.0 && git push origin v0.2.0
    ```
 
-3. GitHub Actions（`release.yml`）が CI と同じ確認をしたあと、両版のパッケージと変更内容を Releases に置く。NuGet と PyPI には公開しない
+3. GitHub Actions（`release.yml`）が CI と同じ確認をしたあと、C# 版を nuget.org に公開し、両版のパッケージと変更内容を Releases に置く。PyPI には公開しない
+
+nuget.org に公開した版は削除できません（一覧から隠せるだけです）。公開には Trusted Publishing を使い、API キーは保存しません。必要な設定は `release.yml` の先頭に書いてあります。
 
 不具合の報告や変更の提案は [CONTRIBUTING.md](CONTRIBUTING.md)、脆弱性の報告は [SECURITY.md](SECURITY.md) を見てください。
 今後の作業は [TODO.md](TODO.md)、終わった作業は [TODO_ARCHIVE.md](TODO_ARCHIVE.md) にあります。
@@ -257,6 +259,10 @@ CSV / TSV とメッセージはバイト単位、JSON は内容で比べます�
 このライブラリを使ってサービスを公開する場合は、[Web-API 利用規約](https://www.houjin-bangou.nta.go.jp/documents/k-web-api-tetuduki.pdf) 第6条により、次の趣旨の文言をサービス内に表示する必要があります（C# 版は `HoujinBangouClient.Attribution`、Python 版は `houjin_bangou.ATTRIBUTION` に定数があります）。
 
 > このサービスは、国税庁法人番号システム Web-API 機能を利用して取得した情報をもとに作成しているが、サービスの内容は国税庁によって保証されたものではない
+
+一括ファイルのデータを公開・加工して使う場合は、[サイトの利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)により、出典の記載が必要です。加工したときは、そのことも書きます。
+
+> 国税庁法人番号公表サイト（国税庁）（ダウンロードしたページの URL）を加工して作成
 
 ## ライセンス
 
