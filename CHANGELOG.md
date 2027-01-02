@@ -6,6 +6,7 @@ C# 版と Python 版は同じバージョン番号を使い、同じ番号なら
 ## 未リリース
 
 - 一括ファイルをデータベースに入れる SQL に、MySQL 用と SQLite 用を追加。使い方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md)
+- PostgreSQL 用の全件投入の SQL で、CSV が空のときにテーブルが空になっていたのを修正。エラーで止まり、元のデータが残る
 
 ## 0.2.0
 

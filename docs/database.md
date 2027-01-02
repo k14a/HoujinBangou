@@ -32,7 +32,7 @@ PostgreSQL・MySQL・SQLite の SQL が [docs/sql](sql/) にあります。ど�
 
 どの DB でも、空の項目は NULL として入ります。差分は日付の古い順に反映してください。同じ差分を 2 回反映しても結果は変わりません。
 
-MySQL 用と SQLite 用の `*_load_all.sql` は、`houjin` が失敗して CSV が空だったときはエラーで止まり、元のデータを残します。PostgreSQL 用にはこの確認がなく、`corporations` が空になるので注意してください。
+`*_load_all.sql` は、`houjin` が失敗して CSV が空だったときはエラーで止まり、元のデータを残します。
 
 ### PostgreSQL
 
