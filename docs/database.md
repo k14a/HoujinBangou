@@ -17,18 +17,24 @@ HoujinBangou はデータベースに依存しません。使う DB は人によ
 
 そのため「現在の状態」を持つテーブルは、**法人ごとに最新の 1 行で上書き**するのが基本です。
 
-## 1. CLI の CSV を一括取り込みに流す（PostgreSQL の例）
+## 1. CLI の CSV を一括取り込みに流す
 
-`houjin` の CSV 出力は 1 行目がヘッダーで、列の並びは Web-API の XML 要素順と同じです。空の項目は引用符なしの空になるので、PostgreSQL の `COPY ... (FORMAT csv)` では NULL として入ります。`correct`・`latest`・`hihyoji` は `0` / `1` で、PostgreSQL の boolean にそのまま入ります。
+`houjin` の CSV 出力は 1 行目がヘッダーで、列の並びは Web-API の XML 要素順と同じです。空の項目は引用符なしの空になり、`correct`・`latest`・`hihyoji` は `0` / `1` です。
 
-SQL は [docs/sql](sql/) にあります。
+PostgreSQL・MySQL・SQLite の SQL が [docs/sql](sql/) にあります。どの DB も同じ 4 つのファイルで、名前の先頭（`postgresql_`・`mysql_`・`sqlite_`）だけが違います。
 
 | ファイル | 内容 |
 | --- | --- |
-| `postgresql_create.sql` | テーブルを作る（`corporations`: 法人ごとの現在の状態、`corporation_diff_rows`: 差分の全行を貯める（任意）） |
-| `postgresql_load_all.sql` | 全件ファイルで `corporations` を作り直す |
-| `postgresql_apply_diff.sql` | 差分ファイルを `corporations` に反映する（法人番号ごとに置き換え） |
-| `postgresql_append_diff_rows.sql` | 差分ファイルの全行を `corporation_diff_rows` に追記する（同じ日付を入れ直しても重複しない） |
+| `*_create.sql` | テーブルを作る（`corporations`: 法人ごとの現在の状態、`corporation_diff_rows`: 差分の全行を貯める（任意）） |
+| `*_load_all.sql` | 全件ファイルで `corporations` を作り直す |
+| `*_apply_diff.sql` | 差分ファイルを `corporations` に反映する（法人番号ごとに置き換え） |
+| `*_append_diff_rows.sql` | 差分ファイルの全行を `corporation_diff_rows` に追記する（同じ日付を入れ直しても重複しない） |
+
+どの DB でも、空の項目は NULL として入ります。差分は日付の古い順に反映してください。同じ差分を 2 回反映しても結果は変わりません。
+
+MySQL 用と SQLite 用の `*_load_all.sql` は、`houjin` が失敗して CSV が空だったときはエラーで止まり、元のデータを残します。PostgreSQL 用にはこの確認がなく、`corporations` が空になるので注意してください。
+
+### PostgreSQL
 
 ```sh
 psql -f docs/sql/postgresql_create.sql
@@ -43,10 +49,56 @@ houjin file diff_20261208.zip --latest-only -f csv | psql -f docs/sql/postgresql
 houjin file diff_20261208.zip -f csv | psql -v source_date=2026-12-08 -f docs/sql/postgresql_append_diff_rows.sql
 ```
 
-- 差分は日付の古い順に反映してください。同じ差分を 2 回反映しても結果は変わりません。
 - PostgreSQL 16 で、テスト用データ（埼玉の全件 7 行）に実物の差分 diff_20261208 を反映し、1,991 法人になることを確かめました。
 
-ほかの DB でも流れは同じです。CSV を一時テーブルに取り込み（MySQL は `LOAD DATA LOCAL INFILE`、SQL Server は `BULK INSERT`、SQLite は `.import --csv --skip 1`）、同じ法人番号の行を消してから入れ直します（または各 DB の upsert 構文を使います）。
+### MySQL
+
+`houjin` は入れ先のデータベースの名前です。接続先やユーザーの指定は、ふだんの `mysql` コマンドと同じように足してください。
+
+```sh
+mysql houjin < docs/sql/mysql_create.sql
+
+# 初回: 全件ファイル
+houjin file 00_zenkoku_all_20261130.zip -f csv | mysql --local-infile=1 houjin -e "source docs/sql/mysql_load_all.sql"
+
+# 毎日: 差分ファイル
+houjin file diff_20261208.zip --latest-only -f csv | mysql --local-infile=1 houjin -e "source docs/sql/mysql_apply_diff.sql"
+
+# 任意: 差分の全行を記録として残す
+houjin file diff_20261208.zip -f csv | mysql --local-infile=1 --init-command="SET @source_date = '2026-12-08'" houjin -e "source docs/sql/mysql_append_diff_rows.sql"
+```
+
+- `LOAD DATA LOCAL INFILE` を使うので、サーバー側でも `local_infile` を有効にしておきます（MySQL 8 の既定は無効。管理者で `SET GLOBAL local_infile = 1;`）。
+- 文字の照合順序は `utf8mb4_bin` です。MySQL 8 の既定では「か」と「が」が同じ文字として扱われ、商号の検索で別の会社も当たるためです。
+- MySQL 8.0 で、全国の全件ファイル（2026-12-28 時点、5,871,216 法人）を入れ、下の SQLite と中身がすべて一致することを確かめました。取り込みは手元の環境で約 2 分、データベースの大きさは約 1.6 GB でした（CSV の書き出しの時間は含みません）。実物の差分 diff_20261208 と diff_20261228 の反映も確かめています。
+
+### SQLite
+
+`houjin.db` は作るデータベースのファイル名です。`sqlite3` コマンドは 3.32 以降が必要です。
+
+```sh
+sqlite3 houjin.db < docs/sql/sqlite_create.sql
+
+# 初回: 全件ファイル
+houjin file 00_zenkoku_all_20261130.zip -f csv | sqlite3 houjin.db ".read docs/sql/sqlite_load_all.sql"
+
+# 毎日: 差分ファイル
+houjin file diff_20261208.zip --latest-only -f csv | sqlite3 houjin.db ".read docs/sql/sqlite_apply_diff.sql"
+
+# 任意: 差分の全行を記録として残す（日付は date('...') の形で渡す）
+houjin file diff_20261208.zip -f csv | sqlite3 -cmd ".parameter set @source_date date('2026-12-08')" houjin.db ".read docs/sql/sqlite_append_diff_rows.sql"
+```
+
+- 日付は `YYYY-MM-DD` の文字列、`correct`・`latest`・`hihyoji` は `0` / `1` の整数で入ります（SQLite に日付型と真偽値型がないため）。
+- SQLite 3.45 で、全国の全件ファイル（2026-12-28 時点、5,871,216 法人）を入れ、全行が CSV と一致することを確かめました。取り込みは手元の環境で約 30 秒、データベースの大きさは約 1.4 GB でした（CSV の書き出しの時間は含みません）。実物の差分 diff_20261208 と diff_20261228 の反映も確かめています。
+
+### Windows で使う場合
+
+MySQL と SQLite の SQL は標準入力を `/dev/stdin` として読むので、Windows ではそのままでは動きません。`houjin file ... -f csv -o houjin.csv` でいったんファイルに書き出し、SQL の `/dev/stdin` をそのファイルのパスに書き換えてください（区切りは `/`）。WSL ならそのまま使えます。
+
+### ほかの DB
+
+流れは同じです。CSV を一時テーブルに取り込み（SQL Server は `BULK INSERT`）、同じ法人番号の行を消してから入れ直します（または各 DB の upsert 構文を使います）。
 
 ## 2. ライブラリで読み、自分のコードで書き込む
 

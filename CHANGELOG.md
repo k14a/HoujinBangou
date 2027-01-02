@@ -3,6 +3,10 @@
 C# 版と Python 版は同じバージョン番号を使い、同じ番号なら同じ動きをします。
 公開日とパッケージは [Releases](https://github.com/k14a/HoujinBangou/releases) にあります。C# 版は 0.2.0 から nuget.org にもあります。
 
+## 未リリース
+
+- 一括ファイルをデータベースに入れる SQL に、MySQL 用と SQLite 用を追加。使い方は [docs/database.md](https://github.com/k14a/HoujinBangou/blob/develop/docs/database.md)
+
 ## 0.2.0
 
 - C# 版を nuget.org に公開（ライブラリ [HoujinBangou](https://www.nuget.org/packages/HoujinBangou)、CLI [HoujinBangou.Cli](https://www.nuget.org/packages/HoujinBangou.Cli)）。`dotnet add package HoujinBangou` と `dotnet tool install --global HoujinBangou.Cli` で入れられる

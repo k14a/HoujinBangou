@@ -24,6 +24,25 @@ C# 版と Python 版の両方の作業をここで管理する。完了済みの
 - [ ] nuget.org に Trusted Publishing のポリシーを、GitHub に環境 `nuget` と変数 `NUGET_USER` を作る
 - [ ] タグ `v0.2.0` を push し、nuget.org から入れて動くことを確かめる
 
+## TODO: MySQL と SQLite に入れる SQL を用意する（2027-01-02）
+
+### 背景
+
+- `docs/sql/` には PostgreSQL 用の SQL しかなく、MySQL と SQLite は `docs/database.md` で取り込みのコマンド名に触れているだけだった。
+
+### 方針
+
+- PostgreSQL 用と同じ 4 つのファイル（テーブル作成・全件投入・差分反映・差分の全行の記録）を、同じ列名で用意する。
+- どちらも空の項目が空文字列になるので、一時テーブルに取り込んでから NULL に直して移す。
+
+### 対応内容
+
+- [x] `docs/sql/` に `mysql_*.sql` と `sqlite_*.sql` を追加し、`docs/database.md` に使い方を書く（2027-01-02）
+  - MySQL 8.0 と SQLite 3.45 で、全国の全件 5,871,216 法人を入れて中身が CSV と一致することを確認。取り込みは MySQL 約 2 分、SQLite 約 30 秒
+  - 埼玉の全件 7 行に diff_20261208 を反映して 1,991 法人になること（PostgreSQL と同じ）、2 回反映しても変わらないことを確認
+  - CSV が空のとき、全件投入はエラーで止まり、元のデータが残る
+- [ ] PostgreSQL 用の全件投入は、CSV が空だと `corporations` が空になる。同じ確認を足すか決める
+
 ## TODO: 残っている検討項目
 
 - [ ] Shift_JIS 版で置き換えられた文字の扱いを決める（Unicode 版を使うよう README で案内しているだけ）

@@ -148,7 +148,7 @@ houjin file diff_20261208.zip --latest-only -f csv -o diff.csv
 - 差分ファイル（`diff_yyyyMMdd.zip`）には、訂正があった法人の過去情報（`latest` が 0 の行）がまとめて入り、同じ法人番号が複数行出ます。
   同じ法人の行は `changeDate` の順に並び、最後の行が最新です。法人ごとに最新の 1 行だけが欲しいときは `--latest-only`を指定してください。
   ライブラリの `CorporationChanges.GroupAsync`（Python 版は `group_changes`）を使うと、差分の行を法人ごとに「最新の 1 行」と「過去情報の行」にまとめられます。
-- データベースへの入れ方（PostgreSQL の SQL 例つき）は [docs/database.md](docs/database.md) を参照してください。
+- データベースへの入れ方（PostgreSQL・MySQL・SQLite の SQL つき）は [docs/database.md](docs/database.md) を参照してください。
 
 ### ダウンロードする
 
